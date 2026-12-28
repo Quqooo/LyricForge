@@ -702,12 +702,16 @@ private:
                 std::wstring nvsDir = spec.audioSource.nvsDir;
                 std::string nvsModel = spec.audioSource.nvsModel;
                 std::wstring vCacheDir = spec.audioSource.vocalCacheDir;
+                size_t maxVocalFiles = local_asr::VocalCache::kMaxVocalCacheFiles;
                 {
                     auto& shared = local_asr::GetSharedNvs();
                     std::lock_guard<std::mutex> nvsLk(shared.mu);
                     if (nvsDir.empty()) nvsDir = shared.configuredDir;
                     if (nvsModel.empty()) nvsModel = shared.configuredModel;
                     if (vCacheDir.empty()) vCacheDir = shared.vocalCacheDir;
+                    if (shared.maxVocalCacheFiles >= 0) {
+                        maxVocalFiles = static_cast<size_t>(shared.maxVocalCacheFiles);
+                    }
                 }
                 nvsModel = local_asr::NormalizeNvsModelName(nvsModel);
                 vCacheDir = local_asr::VocalCache::ResolveCacheDir(vCacheDir, nvsDir);
@@ -774,7 +778,8 @@ private:
                         audioFile,
                         nvsModel,
                         spec.audioSource.targetSampleRate,
-                        pcm);
+                        pcm,
+                        maxVocalFiles);
                 }
             } else {
                 if (!aligner::DecodeAudioToMono(audioFile,

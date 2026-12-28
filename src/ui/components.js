@@ -428,8 +428,16 @@ export function createSecretInput({ value = "", placeholder = "sk-...", onCommit
   };
 }
 
+export const THINKING_LEVEL_OPTIONS = [
+  { value: "off", label: "关闭（推荐 · 显式关闭思考）" },
+  { value: "low", label: "低（轻度思考）" },
+  { value: "medium", label: "中（均衡思考）" },
+  { value: "high", label: "高（深度思考）" },
+  { value: "auto", label: "跟随模型默认（不传思考参数）" },
+];
+
 /**
- * 方案 A 独立端点表单（协议 / Base URL / API Key 显隐切换 / 模型名）
+ * 方案 A 独立端点表单（协议 / Base URL / API Key 显隐切换 / 模型名 / 思考等级）
  */
 export function createEndpointForm({ endpoint = {}, onChange }) {
   const container = document.createElement("div");
@@ -441,6 +449,7 @@ export function createEndpointForm({ endpoint = {}, onChange }) {
         baseUrl: "",
         apiKey: "",
         model: "",
+        thinkingLevel: "off",
       },
       endpoint || {}
     );
@@ -500,16 +509,31 @@ export function createEndpointForm({ endpoint = {}, onChange }) {
   });
   const modelRow = createRow("模型名称", "不做前端白名单限制，直接发送对应协议请求", modelInput.el);
 
+  const thinkingSelect = createGlassSelect(
+    THINKING_LEVEL_OPTIONS,
+    cur.thinkingLevel || "off",
+    function (val) {
+      emitPatch({ thinkingLevel: val });
+    },
+    { width: "260px" }
+  );
+  const thinkingRow = createRow(
+    "思考等级",
+    "默认为「关闭」并显式传递关闭参数（避免默认开启思考的模型浪费耗时）；若接口不支持该参数，关闭档会自动回退不传",
+    thinkingSelect.el
+  );
+
   container.appendChild(protoRow.el);
   container.appendChild(baseUrlRow.el);
   container.appendChild(apiKeyRow.el);
   container.appendChild(modelRow.el);
+  container.appendChild(thinkingRow.el);
 
   return {
     el: container,
     update(nextEndpoint) {
       endpoint = Object.assign(
-        { protocol: "openai-chat", baseUrl: "", apiKey: "", model: "" },
+        { protocol: "openai-chat", baseUrl: "", apiKey: "", model: "", thinkingLevel: "off" },
         nextEndpoint || {}
       );
       const m = PROTOCOL_DEFAULTS[endpoint.protocol] || PROTOCOL_DEFAULTS["openai-chat"];
@@ -520,6 +544,7 @@ export function createEndpointForm({ endpoint = {}, onChange }) {
       apiKeyInput.setValue(endpoint.apiKey || "");
       modelInput.setValue(endpoint.model || "");
       modelInput.input.placeholder = m.model;
+      thinkingSelect.setValue(endpoint.thinkingLevel || "off");
     },
   };
 }

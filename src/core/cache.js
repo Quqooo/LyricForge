@@ -1,9 +1,24 @@
 // v2 单曲分片缓存管理：独立保存 generated / aligned / preAligned / translated / romanized
 // 所有分支写入通过 per-songId 串行锁 + 锁内重读磁盘，保证并发绝对不互相覆盖
 
-import { getPaths } from "./config.js";
+import { getConfig, getPaths } from "./config.js";
 
 export const MAX_CACHE_FILES = 500;
+export const DEFAULT_MAX_VOCAL_CACHE_FILES = 30;
+
+export function getMaxLyricCacheCount() {
+  const raw = getConfig()?.cache?.maxLyricCount;
+  if (raw === 0) return 0;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : MAX_CACHE_FILES;
+}
+
+export function getMaxVocalCacheCount() {
+  const raw = getConfig()?.cache?.maxVocalCount;
+  if (raw === 0) return 0;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : DEFAULT_MAX_VOCAL_CACHE_FILES;
+}
 
 const songWriteQueues = new Map();
 let customCacheDir = "";
@@ -93,8 +108,10 @@ export function readSongCache(songId) {
 }
 
 function pruneCacheIfNeeded() {
+  const maxFiles = getMaxLyricCacheCount();
+  if (maxFiles <= 0) return;
   const files = listCacheFilesSync();
-  if (files.length <= MAX_CACHE_FILES) return;
+  if (files.length <= maxFiles) return;
 
   const entries = files.map((filePath) => {
     let ts = 0;
@@ -111,7 +128,7 @@ function pruneCacheIfNeeded() {
   });
 
   entries.sort((a, b) => a.ts - b.ts);
-  const removeCount = entries.length - MAX_CACHE_FILES;
+  const removeCount = entries.length - maxFiles;
   for (let i = 0; i < removeCount; i++) {
     try {
       betterncm_native?.fs?.remove?.(entries[i].filePath);
@@ -293,8 +310,10 @@ export function getCacheStats() {
   return {
     count: files.length,
     cacheDir,
+    maxLyricCount: getMaxLyricCacheCount(),
     vocalCount: vocal.count,
     vocalBytes: vocal.totalBytes,
     vocalCacheDir: vocal.vocalCacheDir,
+    maxVocalCount: getMaxVocalCacheCount(),
   };
 }

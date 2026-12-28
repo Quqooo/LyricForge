@@ -1791,6 +1791,7 @@ struct SharedNvsState {
     std::wstring configuredDir;
     std::string configuredModel = "nvs-m-v1";
     std::wstring vocalCacheDir;
+    int maxVocalCacheFiles = 30;  // 0 表示无限制
 };
 
 inline SharedNvsState& GetSharedNvs() {

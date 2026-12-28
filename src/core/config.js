@@ -8,6 +8,10 @@ export const DEFAULT_CONFIG = {
   general: {
     enabled: true, // 插件总开关：false 时停用自动流水线、fetch 注入与手动操作
   },
+  cache: {
+    maxLyricCount: 500, // 歌词单曲分片缓存上限（0 表示无限制）
+    maxVocalCount: 30,  // NVS 人声分离 WAV 缓存上限（0 表示无限制）
+  },
   proxy: {
     mode: "system", // "system" | "none" | "custom"
     url: "",
@@ -32,6 +36,7 @@ export const DEFAULT_CONFIG = {
       baseUrl: "https://generativelanguage.googleapis.com",
       apiKey: "",
       model: "gemini-2.5-flash",
+      thinkingLevel: "off",       // "off" | "low" | "medium" | "high" | "auto"
     },
     prompt: "",                   // 空字符串时由 prompts.js 提供默认可编辑模板
   },
@@ -46,6 +51,7 @@ export const DEFAULT_CONFIG = {
       baseUrl: "https://api.openai.com/v1",
       apiKey: "",
       model: "gpt-4o-mini",
+      thinkingLevel: "off",
     },
     romanizeIndependent: false, // false 时音译复用 translate.endpoint 并优先合并单次请求
     romanizeEndpoint: {
@@ -53,6 +59,7 @@ export const DEFAULT_CONFIG = {
       baseUrl: "https://api.openai.com/v1",
       apiKey: "",
       model: "gpt-4o-mini",
+      thinkingLevel: "off",
     },
     translatePrompt: "",      // 空字符串时回退 DEFAULT_PROMPTS.translate
     romanizePrompt: "",       // 空字符串时回退 DEFAULT_PROMPTS.romanize
@@ -114,15 +121,42 @@ function normalizeConfig(cfg) {
   merged.general = isPlainObject(merged.general) ? merged.general : { enabled: true };
   merged.general.enabled = merged.general.enabled !== false;
 
+  merged.cache = isPlainObject(merged.cache)
+    ? merged.cache
+    : { maxLyricCount: 500, maxVocalCount: 30 };
+  const rawMaxLyric = merged.cache.maxLyricCount;
+  const numMaxLyric =
+    rawMaxLyric === "" || rawMaxLyric === null || rawMaxLyric === undefined
+      ? NaN
+      : Number(rawMaxLyric);
+  merged.cache.maxLyricCount = Number.isFinite(numMaxLyric)
+    ? (numMaxLyric <= 0 ? 0 : Math.round(numMaxLyric))
+    : 500;
+  const rawMaxVocal = merged.cache.maxVocalCount;
+  const numMaxVocal =
+    rawMaxVocal === "" || rawMaxVocal === null || rawMaxVocal === undefined
+      ? NaN
+      : Number(rawMaxVocal);
+  merged.cache.maxVocalCount = Number.isFinite(numMaxVocal)
+    ? (numMaxVocal <= 0 ? 0 : Math.round(numMaxVocal))
+    : 30;
+
   if (!["system", "none", "custom"].includes(merged.proxy.mode)) {
     merged.proxy.mode = "system";
   }
   merged.proxy.url = String(merged.proxy.url || "").trim();
 
   const validProtocols = ["openai-chat", "openai-responses", "gemini", "anthropic"];
+  const validThinkingLevels = ["off", "low", "medium", "high", "auto"];
+  const normThinking = (v) => {
+    const s = String(v || "off").trim().toLowerCase();
+    return validThinkingLevels.includes(s) ? s : "off";
+  };
+
   if (!validProtocols.includes(merged.generate.endpoint.protocol)) {
     merged.generate.endpoint.protocol = DEFAULT_CONFIG.generate.endpoint.protocol;
   }
+  merged.generate.endpoint.thinkingLevel = normThinking(merged.generate.endpoint.thinkingLevel);
   if (!["cloud_audio", "local_asr"].includes(merged.generate.route)) {
     merged.generate.route = "cloud_audio";
   }
@@ -174,9 +208,13 @@ function normalizeConfig(cfg) {
   if (!validProtocols.includes(merged.translate.endpoint.protocol)) {
     merged.translate.endpoint.protocol = DEFAULT_CONFIG.translate.endpoint.protocol;
   }
+  merged.translate.endpoint.thinkingLevel = normThinking(merged.translate.endpoint.thinkingLevel);
   if (!validProtocols.includes(merged.translate.romanizeEndpoint.protocol)) {
     merged.translate.romanizeEndpoint.protocol = DEFAULT_CONFIG.translate.romanizeEndpoint.protocol;
   }
+  merged.translate.romanizeEndpoint.thinkingLevel = normThinking(
+    merged.translate.romanizeEndpoint.thinkingLevel
+  );
   merged.translate.autoTranslate = Boolean(merged.translate.autoTranslate);
   merged.translate.autoRomanize = Boolean(merged.translate.autoRomanize);
   merged.translate.attachAudio = Boolean(merged.translate.attachAudio);

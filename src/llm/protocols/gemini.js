@@ -64,6 +64,36 @@ export function normalizeUrl(baseUrl, model) {
   return `${base}/models/${encodedModel}:streamGenerateContent?alt=sse`;
 }
 
+const VALID_THINKING_LEVELS = new Set(["off", "low", "medium", "high", "auto"]);
+
+function resolveThinkingLevel(endpoint, omitThinking) {
+  if (omitThinking) return "auto";
+  const raw = String(endpoint && endpoint.thinkingLevel ? endpoint.thinkingLevel : "off")
+    .trim()
+    .toLowerCase();
+  return VALID_THINKING_LEVELS.has(raw) ? raw : "off";
+}
+
+function buildGeminiThinkingConfig(model, thinkingLevel) {
+  if (thinkingLevel === "auto") return null;
+  if (/gemini-3/i.test(model)) {
+    const levelMap = {
+      off: "minimal",
+      low: "low",
+      medium: "medium",
+      high: "high",
+    };
+    return { thinkingLevel: levelMap[thinkingLevel] || "minimal" };
+  }
+  const budgetMap = {
+    off: 0,
+    low: 1024,
+    medium: 8192,
+    high: 24576,
+  };
+  return { thinkingBudget: budgetMap[thinkingLevel] ?? 0 };
+}
+
 /**
  * 构造 Gemini 请求体与请求头
  * @param {object} params
@@ -75,6 +105,7 @@ export function buildRequest({
   userPrompt = "",
   withAudio = false,
   maxTokens = 0,
+  omitThinking = false,
 }) {
   const model = endpoint && endpoint.model ? String(endpoint.model).trim() : "";
   const url = normalizeUrl(endpoint && endpoint.baseUrl, model);
@@ -111,10 +142,19 @@ export function buildRequest({
     };
   }
 
+  const generationConfig = {};
   if (typeof maxTokens === "number" && maxTokens > 0) {
-    payload.generationConfig = {
-      maxOutputTokens: maxTokens,
-    };
+    generationConfig.maxOutputTokens = maxTokens;
+  }
+
+  const thinkingLevel = resolveThinkingLevel(endpoint, omitThinking);
+  const thinkingConfig = buildGeminiThinkingConfig(model, thinkingLevel);
+  if (thinkingConfig) {
+    generationConfig.thinkingConfig = thinkingConfig;
+  }
+
+  if (Object.keys(generationConfig).length > 0) {
+    payload.generationConfig = generationConfig;
   }
 
   return {

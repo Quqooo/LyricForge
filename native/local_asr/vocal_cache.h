@@ -163,7 +163,8 @@ public:
                      const std::wstring& audioFile,
                      const std::string& nvsModel,
                      int targetSampleRate,
-                     const std::vector<float>& pcm) {
+                     const std::vector<float>& pcm,
+                     size_t maxFiles = kMaxVocalCacheFiles) {
         if (cacheDir.empty() || audioFile.empty() || targetSampleRate <= 0 || pcm.empty()) {
             return false;
         }
@@ -238,7 +239,9 @@ public:
             return false;
         }
 
-        PruneOldFiles(cacheDir, kMaxVocalCacheFiles);
+        if (maxFiles > 0) {
+            PruneOldFiles(cacheDir, maxFiles);
+        }
         return true;
     }
 

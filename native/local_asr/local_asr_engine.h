@@ -358,10 +358,14 @@ private:
         std::string err;
         if (cfg.useVocalSep) {
             std::wstring vCacheDir = cfg.vocalCacheDir;
-            if (vCacheDir.empty()) {
+            size_t maxVocalFiles = VocalCache::kMaxVocalCacheFiles;
+            {
                 auto& shared = GetSharedNvs();
                 std::lock_guard<std::mutex> nvsLk(shared.mu);
-                vCacheDir = shared.vocalCacheDir;
+                if (vCacheDir.empty()) vCacheDir = shared.vocalCacheDir;
+                if (shared.maxVocalCacheFiles >= 0) {
+                    maxVocalFiles = static_cast<size_t>(shared.maxVocalCacheFiles);
+                }
             }
             vCacheDir = VocalCache::ResolveCacheDir(vCacheDir, cfg.nvsDir);
 
@@ -418,8 +422,8 @@ private:
                     return;
                 }
 
-                // 持久化写入人声分离结果缓存（写入失败不影响本次正常识别）
-                VocalCache::Save(vCacheDir, cfg.songId, audioFile, cfg.nvsModel, 16000, pcm16k);
+                // 持久化写入人声分离结果缓存（写入失败不影响本次正常识别；maxVocalFiles == 0 表示无限制）
+                VocalCache::Save(vCacheDir, cfg.songId, audioFile, cfg.nvsModel, 16000, pcm16k, maxVocalFiles);
             }
         } else {
             updateStage("decoding", "正在解码 16kHz 音频...");

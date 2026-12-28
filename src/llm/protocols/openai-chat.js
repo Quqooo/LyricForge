@@ -37,6 +37,16 @@ export function normalizeUrl(baseUrl) {
   return `${trimmed}/chat/completions`;
 }
 
+const VALID_THINKING_LEVELS = new Set(["off", "low", "medium", "high", "auto"]);
+
+function resolveThinkingLevel(endpoint, omitThinking) {
+  if (omitThinking) return "auto";
+  const raw = String(endpoint && endpoint.thinkingLevel ? endpoint.thinkingLevel : "off")
+    .trim()
+    .toLowerCase();
+  return VALID_THINKING_LEVELS.has(raw) ? raw : "off";
+}
+
 /**
  * 构造 OpenAI Chat Completions 请求体与请求头
  * @param {object} params
@@ -49,6 +59,7 @@ export function buildRequest({
   withAudio = false,
   stream = true,
   maxTokens = 0,
+  omitThinking = false,
 }) {
   const url = normalizeUrl(endpoint && endpoint.baseUrl);
   const headers = {
@@ -92,6 +103,13 @@ export function buildRequest({
   };
   if (typeof maxTokens === "number" && maxTokens > 0) {
     payload.max_tokens = maxTokens;
+  }
+
+  const thinkingLevel = resolveThinkingLevel(endpoint, omitThinking);
+  if (thinkingLevel === "off") {
+    payload.reasoning_effort = "none";
+  } else if (thinkingLevel === "low" || thinkingLevel === "medium" || thinkingLevel === "high") {
+    payload.reasoning_effort = thinkingLevel;
   }
 
   return {

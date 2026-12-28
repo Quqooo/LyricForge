@@ -5,6 +5,9 @@ import { getProtocol } from "./protocols/index.js";
 const AUDIO_UNSUPPORTED_RE =
   /input_audio|inlineData|audio.*not\s+support|unsupported.*(media|mime|modal|audio|content\s*type)|multimodal|does\s+not\s+support\s+audio|unknown\s+variant.*input_audio|invalid.*content.*type/i;
 
+const THINKING_UNSUPPORTED_RE =
+  /reasoning_effort|thinkingConfig|thinking_budget|thinking_level|budget_tokens|(?:unknown|unrecognized|unsupported|unexpected|extra|invalid).*(?:reasoning|thinking)|(?:reasoning|thinking).*(?:not\s+support|unsupported|unrecognized|unknown|invalid|cannot\s+be\s+disabled)/i;
+
 const MAX_RAW_BODY_BYTES = 8 * 1024 * 1024;
 
 /**
@@ -80,6 +83,21 @@ export function isAudioUnsupportedError(status, bodyText) {
   const raw = typeof bodyText === "string" ? bodyText : "";
   const extracted = extractErrorMessage(raw, raw);
   return AUDIO_UNSUPPORTED_RE.test(extracted) || AUDIO_UNSUPPORTED_RE.test(raw);
+}
+
+/**
+ * 判断错误是否为模型/接口不支持显式思考等级参数
+ * @param {number} status
+ * @param {string} bodyText
+ * @returns {boolean}
+ */
+export function isThinkingUnsupportedError(status, bodyText) {
+  if (status !== 400 && status !== 422) {
+    return false;
+  }
+  const raw = typeof bodyText === "string" ? bodyText : "";
+  const extracted = extractErrorMessage(raw, raw);
+  return THINKING_UNSUPPORTED_RE.test(extracted) || THINKING_UNSUPPORTED_RE.test(raw);
 }
 
 /**
@@ -482,49 +500,78 @@ export async function streamLlmRequest({
   }
 
   const protocol = getProtocol(endpoint.protocol || "openai-chat");
-  const built = protocol.buildRequest({
-    endpoint,
-    systemPrompt,
-    userPrompt,
-    withAudio: Boolean(withAudio),
-    stream: true,
-    maxTokens,
-  });
+  const normalizedThinking = String(endpoint.thinkingLevel || "off").trim().toLowerCase();
 
-  if (!built || !built.url) {
-    throw createLlmError({
-      errorCode: "INVALID_URL",
-      message: "无法构造有效的 LLM 请求 URL",
+  const buildPayload = (omitThinking) => {
+    const built = protocol.buildRequest({
+      endpoint,
+      systemPrompt,
+      userPrompt,
+      withAudio: Boolean(withAudio),
+      stream: true,
+      maxTokens,
+      omitThinking,
     });
-  }
 
-  const reqPayload = {
-    method: built.method || "POST",
-    url: built.url,
-    headers: built.headers || {},
-    body: built.body || "",
-    proxy: proxy && typeof proxy === "object"
-      ? { mode: proxy.mode || "system", url: proxy.url || "" }
-      : { mode: "system", url: "" },
-    timeoutMs: timeoutMs && typeof timeoutMs === "object"
-      ? {
-          connect: typeof timeoutMs.connect === "number" ? timeoutMs.connect : 15000,
-          send: typeof timeoutMs.send === "number" ? timeoutMs.send : 30000,
-          receive: typeof timeoutMs.receive === "number" ? timeoutMs.receive : 120000,
-        }
-      : { connect: 15000, send: 30000, receive: 120000 },
-    audioSource: withAudio && audioSource ? audioSource : null,
+    if (!built || !built.url) {
+      throw createLlmError({
+        errorCode: "INVALID_URL",
+        message: "无法构造有效的 LLM 请求 URL",
+      });
+    }
+
+    return {
+      method: built.method || "POST",
+      url: built.url,
+      headers: built.headers || {},
+      body: built.body || "",
+      proxy: proxy && typeof proxy === "object"
+        ? { mode: proxy.mode || "system", url: proxy.url || "" }
+        : { mode: "system", url: "" },
+      timeoutMs: timeoutMs && typeof timeoutMs === "object"
+        ? {
+            connect: typeof timeoutMs.connect === "number" ? timeoutMs.connect : 15000,
+            send: typeof timeoutMs.send === "number" ? timeoutMs.send : 30000,
+            receive: typeof timeoutMs.receive === "number" ? timeoutMs.receive : 120000,
+          }
+        : { connect: 15000, send: 30000, receive: 120000 },
+      audioSource: withAudio && audioSource ? audioSource : null,
+    };
   };
 
-  return streamHttpRequest({
-    reqPayload,
-    protocol,
-    signal,
-    nativeBridge,
-    transport,
-    onTextDelta,
-    onProgress,
-    minPollMs,
-    maxPollMs,
-  });
+  try {
+    return await streamHttpRequest({
+      reqPayload: buildPayload(false),
+      protocol,
+      signal,
+      nativeBridge,
+      transport,
+      onTextDelta,
+      onProgress,
+      minPollMs,
+      maxPollMs,
+    });
+  } catch (err) {
+    // 默认「关闭」档位会显式传递关闭思考参数；若旧模型或严格网关拒绝该字段，自动回退为不传参数重试一次
+    if (
+      normalizedThinking === "off" &&
+      err &&
+      !err.isCancelled &&
+      !err.audioUnsupported &&
+      isThinkingUnsupportedError(err.status, `${err.message || ""}\n${err.bodyText || ""}`)
+    ) {
+      return streamHttpRequest({
+        reqPayload: buildPayload(true),
+        protocol,
+        signal,
+        nativeBridge,
+        transport,
+        onTextDelta,
+        onProgress,
+        minPollMs,
+        maxPollMs,
+      });
+    }
+    throw err;
+  }
 }

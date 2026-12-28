@@ -43,6 +43,32 @@ function computeCacheDiskBytes(cacheDir) {
   }
 }
 
+const LYRIC_CACHE_SLIDER_MIN = 50;
+const LYRIC_CACHE_SLIDER_MAX = 2000;
+const LYRIC_CACHE_SLIDER_STEP = 50;
+const LYRIC_CACHE_SLIDER_UNLIMITED = 2050;
+
+const VOCAL_CACHE_SLIDER_MIN = 5;
+const VOCAL_CACHE_SLIDER_MAX = 200;
+const VOCAL_CACHE_SLIDER_STEP = 5;
+const VOCAL_CACHE_SLIDER_UNLIMITED = 205;
+
+function limitToSlider(limit, min, max, unlimitedSentinel, fallback) {
+  if (limit === 0) return unlimitedSentinel;
+  const n = Number(limit);
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  if (n > max) return unlimitedSentinel;
+  return Math.max(min, Math.min(max, n));
+}
+
+function sliderToLimit(val, unlimitedSentinel) {
+  return Number(val) >= unlimitedSentinel ? 0 : Math.round(Number(val));
+}
+
+function formatLimitText(limit, unit) {
+  return limit === 0 ? "无限制" : `${limit} ${unit}`;
+}
+
 export function createGeneralTab({
   getConfig,
   updateConfig,
@@ -99,8 +125,19 @@ export function createGeneralTab({
     return next;
   }
 
+  function saveCachePatch(cachePatch) {
+    const cur = (typeof getConfig === "function" ? getConfig() : null) || {};
+    const next = updateConfig?.({
+      cache: Object.assign({}, cur.cache || {}, cachePatch),
+    }) || Object.assign({}, cur, { cache: Object.assign({}, cur.cache || {}, cachePatch) });
+    saveConfig?.();
+    emitConfigChanged(next);
+    return next;
+  }
+
   const cfg = (typeof getConfig === "function" ? getConfig() : null) || {};
   const generalCfg = cfg.general || {};
+  const cacheCfg = cfg.cache || {};
   const alignCfg = cfg.align || {};
   const proxyCfg = cfg.proxy || {};
   const initEnabled = generalCfg.enabled !== false;
@@ -232,6 +269,55 @@ export function createGeneralTab({
 
   const rowCacheStat = createRow("缓存统计", "统计中...");
 
+  const initMaxLyric =
+    cacheCfg.maxLyricCount === 0
+      ? 0
+      : Number.isFinite(Number(cacheCfg.maxLyricCount)) && Number(cacheCfg.maxLyricCount) > 0
+        ? Math.round(Number(cacheCfg.maxLyricCount))
+        : 500;
+  const lyricLimitRange = createRange(
+    LYRIC_CACHE_SLIDER_MIN,
+    LYRIC_CACHE_SLIDER_UNLIMITED,
+    LYRIC_CACHE_SLIDER_STEP,
+    limitToSlider(initMaxLyric, LYRIC_CACHE_SLIDER_MIN, LYRIC_CACHE_SLIDER_MAX, LYRIC_CACHE_SLIDER_UNLIMITED, 500),
+    (v) => (v >= LYRIC_CACHE_SLIDER_UNLIMITED ? "无限制" : `${v} 首`),
+    (val) => {
+      const nextLimit = sliderToLimit(val, LYRIC_CACHE_SLIDER_UNLIMITED);
+      saveCachePatch({ maxLyricCount: nextLimit });
+      refreshStatus();
+    }
+  );
+  const rowLyricLimit = createRow(
+    "歌词缓存数量上限",
+    "单曲 v2 分片缓存（生成 / 对齐 / 翻译 / 音译）保留上限，拖至最右端为无限制",
+    lyricLimitRange.el
+  );
+
+  const initMaxVocal =
+    cacheCfg.maxVocalCount === 0
+      ? 0
+      : Number.isFinite(Number(cacheCfg.maxVocalCount)) && Number(cacheCfg.maxVocalCount) > 0
+        ? Math.round(Number(cacheCfg.maxVocalCount))
+        : 30;
+  const vocalLimitRange = createRange(
+    VOCAL_CACHE_SLIDER_MIN,
+    VOCAL_CACHE_SLIDER_UNLIMITED,
+    VOCAL_CACHE_SLIDER_STEP,
+    limitToSlider(initMaxVocal, VOCAL_CACHE_SLIDER_MIN, VOCAL_CACHE_SLIDER_MAX, VOCAL_CACHE_SLIDER_UNLIMITED, 30),
+    (v) => (v >= VOCAL_CACHE_SLIDER_UNLIMITED ? "无限制" : `${v} 份`),
+    (val) => {
+      const nextLimit = sliderToLimit(val, VOCAL_CACHE_SLIDER_UNLIMITED);
+      const nextCfg = saveCachePatch({ maxVocalCount: nextLimit });
+      nativeBridge?.syncNativeConfig?.(nextCfg);
+      refreshStatus();
+    }
+  );
+  const rowVocalLimit = createRow(
+    "人声分离缓存数量上限",
+    "NVS 纯人声 WAV 缓存保留上限（每首约 7–8 MB），拖至最右端为无限制",
+    vocalLimitRange.el
+  );
+
   const cacheActions = document.createElement("div");
   cacheActions.className = "lf-actions";
 
@@ -285,7 +371,7 @@ export function createGeneralTab({
 
   const rowCacheOps = createRow(
     "按分支或作用域清理",
-    "各曲生成 / 对齐 / 翻译 / 音译独立分片保存；NVS 人声分离结果独立缓存（上限 30 份，清理歌词缓存时默认保留以便重新生成复用）",
+    "各曲生成 / 对齐 / 翻译 / 音译独立分片保存；NVS 人声分离结果独立缓存（清理歌词缓存时默认保留以便重新生成复用）",
     cacheActions,
     { stack: true }
   );
@@ -294,12 +380,27 @@ export function createGeneralTab({
   cacheFeedbackLine.className = "lf-status-line";
 
   cardCache.el.appendChild(rowCacheStat.el);
+  cardCache.el.appendChild(rowLyricLimit.el);
+  cardCache.el.appendChild(rowVocalLimit.el);
   cardCache.el.appendChild(rowCacheOps.el);
   cardCache.el.appendChild(cacheFeedbackLine);
   el.appendChild(cardCache.el);
 
   function refreshStatus() {
     const stats = cache?.getCacheStats?.() || { count: 0, cacheDir: "" };
+    const latestCacheCfg = ((typeof getConfig === "function" ? getConfig() : null) || {}).cache || {};
+    const maxLyric =
+      latestCacheCfg.maxLyricCount === 0
+        ? 0
+        : Number.isFinite(Number(latestCacheCfg.maxLyricCount)) && Number(latestCacheCfg.maxLyricCount) > 0
+          ? Math.round(Number(latestCacheCfg.maxLyricCount))
+          : (typeof stats.maxLyricCount === "number" ? stats.maxLyricCount : 500);
+    const maxVocal =
+      latestCacheCfg.maxVocalCount === 0
+        ? 0
+        : Number.isFinite(Number(latestCacheCfg.maxVocalCount)) && Number(latestCacheCfg.maxVocalCount) > 0
+          ? Math.round(Number(latestCacheCfg.maxVocalCount))
+          : (typeof stats.maxVocalCount === "number" ? stats.maxVocalCount : 30);
     const totalBytes =
       typeof stats.totalBytes === "number"
         ? stats.totalBytes
@@ -307,13 +408,11 @@ export function createGeneralTab({
     const sizeText = totalBytes > 0 ? ` · 占用 ${formatBytes(totalBytes)}` : "";
     const vocalCount = Number(stats.vocalCount) || 0;
     const vocalBytes = Number(stats.vocalBytes) || 0;
-    const vocalText =
-      vocalCount > 0
-        ? ` · 人声缓存 ${vocalCount} 份（${formatBytes(vocalBytes)}）`
-        : " · 人声缓存 0 份";
+    const vocalSizeText = vocalCount > 0 ? ` · ${formatBytes(vocalBytes)}` : "";
+    const vocalText = ` · 人声缓存 ${vocalCount} 份（上限 ${formatLimitText(maxVocal, "份")}${vocalSizeText}）`;
     const dirText = stats.cacheDir ? ` · ${stats.cacheDir}` : "";
     rowCacheStat.setDesc(
-      `已缓存 ${stats.count || 0} 首歌曲（上限 500 首${sizeText}${vocalText}${dirText}）`
+      `已缓存 ${stats.count || 0} 首歌曲（上限 ${formatLimitText(maxLyric, "首")}${sizeText}）${vocalText}${dirText}`
     );
     cacheFeedbackLine.textContent = cacheFeedback;
   }
@@ -321,6 +420,7 @@ export function createGeneralTab({
   function refresh() {
     const latestCfg = (typeof getConfig === "function" ? getConfig() : null) || {};
     const latestGeneral = latestCfg.general || {};
+    const latestCache = latestCfg.cache || {};
     const latestAlign = latestCfg.align || {};
     const latestProxy = latestCfg.proxy || {};
     const isEnabled = latestGeneral.enabled !== false;
@@ -334,6 +434,25 @@ export function createGeneralTab({
     proxySelect.setValue(latestProxy.mode || "system");
     proxyUrlCollapse.classList.toggle("is-hidden", latestProxy.mode !== "custom");
     proxyUrlInput.setValue(latestProxy.url || "");
+
+    const curMaxLyric =
+      latestCache.maxLyricCount === 0
+        ? 0
+        : Number.isFinite(Number(latestCache.maxLyricCount)) && Number(latestCache.maxLyricCount) > 0
+          ? Math.round(Number(latestCache.maxLyricCount))
+          : 500;
+    const curMaxVocal =
+      latestCache.maxVocalCount === 0
+        ? 0
+        : Number.isFinite(Number(latestCache.maxVocalCount)) && Number(latestCache.maxVocalCount) > 0
+          ? Math.round(Number(latestCache.maxVocalCount))
+          : 30;
+    lyricLimitRange.setValue(
+      limitToSlider(curMaxLyric, LYRIC_CACHE_SLIDER_MIN, LYRIC_CACHE_SLIDER_MAX, LYRIC_CACHE_SLIDER_UNLIMITED, 500)
+    );
+    vocalLimitRange.setValue(
+      limitToSlider(curMaxVocal, VOCAL_CACHE_SLIDER_MIN, VOCAL_CACHE_SLIDER_MAX, VOCAL_CACHE_SLIDER_UNLIMITED, 30)
+    );
 
     refreshStatus();
   }

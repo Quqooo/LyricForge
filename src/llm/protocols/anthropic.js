@@ -40,6 +40,21 @@ export function normalizeUrl(baseUrl) {
   return `${trimmed}/v1/messages`;
 }
 
+const VALID_THINKING_LEVELS = new Set(["off", "low", "medium", "high", "auto"]);
+const ANTHROPIC_THINKING_BUDGETS = {
+  low: 1024,
+  medium: 4096,
+  high: 10240,
+};
+
+function resolveThinkingLevel(endpoint, omitThinking) {
+  if (omitThinking) return "auto";
+  const raw = String(endpoint && endpoint.thinkingLevel ? endpoint.thinkingLevel : "off")
+    .trim()
+    .toLowerCase();
+  return VALID_THINKING_LEVELS.has(raw) ? raw : "off";
+}
+
 /**
  * 构造 Anthropic Messages API 请求体与请求头
  * @param {object} params
@@ -52,6 +67,7 @@ export function buildRequest({
   withAudio = false,
   stream = true,
   maxTokens = 4096,
+  omitThinking = false,
 }) {
   const url = normalizeUrl(endpoint && endpoint.baseUrl);
   const headers = {
@@ -80,14 +96,32 @@ export function buildRequest({
     content = String(userPrompt);
   }
 
+  let resolvedMaxTokens = typeof maxTokens === "number" && maxTokens > 0 ? maxTokens : 4096;
+  const thinkingLevel = resolveThinkingLevel(endpoint, omitThinking);
+  let thinkingField = null;
+  if (thinkingLevel === "off") {
+    thinkingField = { type: "disabled" };
+  } else if (ANTHROPIC_THINKING_BUDGETS[thinkingLevel]) {
+    const budget = ANTHROPIC_THINKING_BUDGETS[thinkingLevel];
+    thinkingField = { type: "enabled", budget_tokens: budget };
+    // Anthropic 要求开启 thinking 时 max_tokens 必须大于 budget_tokens
+    if (resolvedMaxTokens <= budget) {
+      resolvedMaxTokens = budget + 4096;
+    }
+  }
+
   const payload = {
     model: endpoint && endpoint.model ? String(endpoint.model).trim() : "",
-    max_tokens: typeof maxTokens === "number" && maxTokens > 0 ? maxTokens : 4096,
+    max_tokens: resolvedMaxTokens,
     messages: [
       { role: "user", content },
     ],
     stream: Boolean(stream),
   };
+
+  if (thinkingField) {
+    payload.thinking = thinkingField;
+  }
 
   if (systemPrompt) {
     payload.system = String(systemPrompt);

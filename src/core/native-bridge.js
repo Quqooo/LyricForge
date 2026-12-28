@@ -73,12 +73,21 @@ export function syncNativeConfig(cfgOverride = null, pathsOverride = null) {
     ? Math.min(0.9, Math.max(0.1, rawVadThresh))
     : 0.45;
 
+  const rawMaxVocal = cfg?.cache?.maxVocalCount;
+  const maxVocalCacheFiles =
+    rawMaxVocal === 0
+      ? 0
+      : Number.isFinite(Number(rawMaxVocal)) && Number(rawMaxVocal) > 0
+        ? Math.round(Number(rawMaxVocal))
+        : 30;
+
   const res = nativeCallJson("lyricforge.configure", [
     JSON.stringify({
       modelType: profile.id,
       modelDir,
       runtimeDir: paths.runtimeDir || "",
       vocalCacheDir: paths.vocalCacheDir || "",
+      maxVocalCacheFiles,
       numThreads: cfg?.align?.numThreads || 2,
       idleUnloadSec: Math.max(60, (cfg?.align?.idleUnloadMin || 5) * 60),
       nvsModel,

@@ -861,12 +861,22 @@ char* ApiConfigure(void** args) {
         if (!fRoot.empty()) vocalCacheDir = fRoot + L"\\vocal_cache";
     }
 
-    if (hasNvsDir || hasNvsModel || !vocalCacheDir.empty()) {
+    bool hasMaxVocalFiles = false;
+    int maxVocalFiles = 30;
+    if (const JsonValue* v = root.Find("maxVocalCacheFiles")) {
+        if (v->IsNumber()) {
+            maxVocalFiles = (std::max)(0, v->AsInt(30));
+            hasMaxVocalFiles = true;
+        }
+    }
+
+    if (hasNvsDir || hasNvsModel || !vocalCacheDir.empty() || hasMaxVocalFiles) {
         auto& shared = lyricforge::local_asr::GetSharedNvs();
         std::lock_guard<std::mutex> nvsLk(shared.mu);
         if (hasNvsDir) shared.configuredDir = nvsDir;
         if (hasNvsModel) shared.configuredModel = nvsModel;
         if (!vocalCacheDir.empty()) shared.vocalCacheDir = vocalCacheDir;
+        if (hasMaxVocalFiles) shared.maxVocalCacheFiles = maxVocalFiles;
     }
 
     return ReturnStr("{\"ok\":true}");
