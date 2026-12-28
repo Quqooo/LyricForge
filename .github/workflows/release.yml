@@ -1,0 +1,83 @@
+name: Build & Release LyricForge
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '发布标签（例如 v0.1.0；留空则仅构建、测试并上传 Artifact，不创建 Release）'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install JS build dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Setup MSYS2 UCRT64 toolchain
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-binutils
+
+      - name: Build Native DLL and JS bundle
+        shell: msys2 {0}
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./native/build.ps1
+          node ./scripts/build-js.mjs
+
+      - name: Run offline unit tests
+        run: npm test
+
+      - name: Verify version and pack .plugin archive
+        env:
+          RELEASE_TAG: ${{ inputs.tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '' }}
+        run: |
+          ./scripts/pack-plugin.ps1 -Tag "$env:RELEASE_TAG"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: LyricForge-win-x64
+          path: |
+            dist/LyricForge-*.plugin
+            dist/SHA256SUMS.txt
+            LICENSE
+            THIRD_PARTY_NOTICES.md
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag != '' && inputs.tag || github.ref_name }}
+          name: LyricForge ${{ inputs.tag != '' && inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          target_commitish: ${{ github.sha }}
+          files: |
+            dist/LyricForge-*.plugin
+            dist/SHA256SUMS.txt
+            LICENSE
+            THIRD_PARTY_NOTICES.md

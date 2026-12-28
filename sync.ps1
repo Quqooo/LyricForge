@@ -1,7 +1,15 @@
-﻿$ErrorActionPreference = 'Stop'
+﻿param(
+  [string]$TargetDir = $env:LYRICFORGE_DEPLOY_DIR
+)
+
+$ErrorActionPreference = 'Stop'
 $src = Split-Path -Parent $MyInvocation.MyCommand.Path
 $dist = Join-Path $src 'dist'
-$dst = 'D:\NCMPortable\BetterNCM\plugins_dev\LyricForge'
+
+if ([string]::IsNullOrWhiteSpace($TargetDir)) {
+  throw "请通过 -TargetDir 参数或环境变量 LYRICFORGE_DEPLOY_DIR 指定 BetterNCM plugins_dev 目标目录，例如：`n  .\sync.ps1 -TargetDir `"D:\NCMPortable\BetterNCM\plugins_dev\LyricForge`""
+}
+$dst = $TargetDir
 
 $required = @(
   'manifest.json',
@@ -13,14 +21,14 @@ $required = @(
 
 foreach ($f in $required) {
   $p = Join-Path $dist $f
-  if (-not (Test-Path $p)) {
-    throw "缺少构建产物：$p"
+  if (-not (Test-Path -LiteralPath $p)) {
+    throw "缺少构建产物：$p（请先运行 npm run build）"
   }
 }
 
 # 禁止软链接源码或产物目录到 plugins_dev
-if (Test-Path $dst) {
-  $item = Get-Item $dst -Force
+if (Test-Path -LiteralPath $dst) {
+  $item = Get-Item -LiteralPath $dst -Force
   if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
     throw "目标目录 $dst 为符号链接（ReparsePoint），已拒绝同步"
   }
@@ -31,22 +39,22 @@ if (Test-Path $dst) {
 foreach ($f in $required) {
   $srcFile = Join-Path $dist $f
   $dstFile = Join-Path $dst $f
-  $srcHash = (Get-FileHash $srcFile -Algorithm SHA256).Hash
+  $srcHash = (Get-FileHash -LiteralPath $srcFile -Algorithm SHA256).Hash
   $needCopy = $true
-  if (Test-Path $dstFile) {
-    $dstHash = (Get-FileHash $dstFile -Algorithm SHA256).Hash
+  if (Test-Path -LiteralPath $dstFile) {
+    $dstHash = (Get-FileHash -LiteralPath $dstFile -Algorithm SHA256).Hash
     if ($srcHash -eq $dstHash) {
       $needCopy = $false
     }
   }
   if ($needCopy) {
-    Copy-Item -Path $srcFile -Destination $dstFile -Force
+    Copy-Item -LiteralPath $srcFile -Destination $dstFile -Force
   }
-  $verifyHash = (Get-FileHash $dstFile -Algorithm SHA256).Hash
+  $verifyHash = (Get-FileHash -LiteralPath $dstFile -Algorithm SHA256).Hash
   if ($verifyHash -ne $srcHash) {
     throw "哈希校验失败：$dstFile ($verifyHash != $srcHash)"
   }
 }
 
 Write-Output "SYNCED to $dst"
-Get-ChildItem $dst | Select-Object Name, Length
+Get-ChildItem -LiteralPath $dst | Select-Object Name, Length
