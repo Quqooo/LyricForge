@@ -854,11 +854,19 @@ char* ApiConfigure(void** args) {
         hasVadThresh ? &vadThreshold : nullptr,
         threads);
 
-    if (hasNvsDir || hasNvsModel) {
+    std::wstring vocalCacheDir = Utf8ToWide(root.GetString("vocalCacheDir", ""));
+    if (vocalCacheDir.empty() && !modelDir.empty()) {
+        std::wstring mRoot = AlignEngine::ParentDir(modelDir);
+        std::wstring fRoot = AlignEngine::ParentDir(mRoot);
+        if (!fRoot.empty()) vocalCacheDir = fRoot + L"\\vocal_cache";
+    }
+
+    if (hasNvsDir || hasNvsModel || !vocalCacheDir.empty()) {
         auto& shared = lyricforge::local_asr::GetSharedNvs();
         std::lock_guard<std::mutex> nvsLk(shared.mu);
         if (hasNvsDir) shared.configuredDir = nvsDir;
         if (hasNvsModel) shared.configuredModel = nvsModel;
+        if (!vocalCacheDir.empty()) shared.vocalCacheDir = vocalCacheDir;
     }
 
     return ReturnStr("{\"ok\":true}");

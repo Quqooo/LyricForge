@@ -273,14 +273,19 @@ export function createGeneralTab({
     handleClearCache({ branch: "aligned" }, "已清空对齐缓存分支（已保留生成与翻译缓存）");
   });
 
+  const btnClearVocal = createButton("仅清空人声分离缓存", () => {
+    handleClearCache({ branch: "vocal" }, "已清空人声分离 WAV 缓存（下次开启 NVS 将重新分离）");
+  });
+
   cacheActions.appendChild(btnClearAll);
   cacheActions.appendChild(btnClearCurrent);
   cacheActions.appendChild(btnClearTransRoma);
   cacheActions.appendChild(btnClearAlign);
+  cacheActions.appendChild(btnClearVocal);
 
   const rowCacheOps = createRow(
     "按分支或作用域清理",
-    "各曲生成 / 对齐 / 翻译 / 音译独立分片保存，清理互不影响",
+    "各曲生成 / 对齐 / 翻译 / 音译独立分片保存；NVS 人声分离结果独立缓存（上限 30 份，清理歌词缓存时默认保留以便重新生成复用）",
     cacheActions,
     { stack: true }
   );
@@ -300,8 +305,16 @@ export function createGeneralTab({
         ? stats.totalBytes
         : computeCacheDiskBytes(stats.cacheDir);
     const sizeText = totalBytes > 0 ? ` · 占用 ${formatBytes(totalBytes)}` : "";
+    const vocalCount = Number(stats.vocalCount) || 0;
+    const vocalBytes = Number(stats.vocalBytes) || 0;
+    const vocalText =
+      vocalCount > 0
+        ? ` · 人声缓存 ${vocalCount} 份（${formatBytes(vocalBytes)}）`
+        : " · 人声缓存 0 份";
     const dirText = stats.cacheDir ? ` · ${stats.cacheDir}` : "";
-    rowCacheStat.setDesc(`已缓存 ${stats.count || 0} 首歌曲（上限 500 首${sizeText}${dirText}）`);
+    rowCacheStat.setDesc(
+      `已缓存 ${stats.count || 0} 首歌曲（上限 500 首${sizeText}${vocalText}${dirText}）`
+    );
     cacheFeedbackLine.textContent = cacheFeedback;
   }
 

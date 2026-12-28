@@ -1790,6 +1790,7 @@ struct SharedNvsState {
     NvsEngine engine;
     std::wstring configuredDir;
     std::string configuredModel = "nvs-m-v1";
+    std::wstring vocalCacheDir;
 };
 
 inline SharedNvsState& GetSharedNvs() {

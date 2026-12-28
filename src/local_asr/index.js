@@ -213,6 +213,7 @@ export async function transcribeLocalLyrics({
   songId = "",
   audioPath = "",
   cacheDir = "",
+  vocalCacheDir = "",
   asrModel = "sense_voice",
   langHint = "auto",
   useVocalSep = false,
@@ -253,6 +254,9 @@ export async function transcribeLocalLyrics({
     vadThreshold: safeVadThreshold,
     numThreads: safeThreads,
   };
+  if (vocalCacheDir) {
+    reqPayload.vocalCacheDir = String(vocalCacheDir);
+  }
 
   const startRes = await activeTransport.start(reqPayload);
   if (!startRes || !startRes.ok || !(startRes.jobId > 0)) {

@@ -9,6 +9,7 @@
 #include "qwen3_asr.h"
 #include "sense_voice_asr.h"
 #include "silero_vad.h"
+#include "vocal_cache.h"
 
 #include <algorithm>
 #include <atomic>
@@ -35,6 +36,7 @@ struct LocalAsrJobConfig {
     int numThreads = 2;
 
     std::wstring nvsDir;
+    std::wstring vocalCacheDir;
     std::wstring vadPath;
     std::wstring svDir;
     std::wstring qwenAsrDir;
@@ -145,6 +147,8 @@ public:
         if (!nm.empty()) jobCfg.nvsModel = NormalizeNvsModelName(nm);
         std::string nd = root.GetString("nvsDir", "");
         if (!nd.empty()) jobCfg.nvsDir = Utf8ToWideLocal(nd);
+        std::string vcd = root.GetString("vocalCacheDir", "");
+        if (!vcd.empty()) jobCfg.vocalCacheDir = Utf8ToWideLocal(vcd);
         std::string vp = root.GetString("vadPath", "");
         if (!vp.empty()) jobCfg.vadPath = Utf8ToWideLocal(vp);
         std::string sd = root.GetString("svDir", "");
@@ -349,52 +353,73 @@ private:
             return;
         }
 
-        // 1. 音频解码 (+ 可选 NVS 人声分离) -> 16kHz 单声道 PCM
+        // 1. 音频解码 (+ 可选 NVS 人声分离，支持持久化人声缓存复用) -> 16kHz 单声道 PCM
         std::vector<float> pcm16k;
         std::string err;
         if (cfg.useVocalSep) {
-            if (!NvsEngine::IsModelFilePresent(cfg.nvsDir, cfg.nvsModel)) {
-                FailJob(job, "NVS_MODEL_MISSING", "人声分离模型缺失，请先下载 " + cfg.nvsModel);
-                return;
-            }
-            updateStage("decoding", "正在解码立体声音频...");
-            int stereoSr = 44100;
-            std::vector<float> stereoPcm;
-            if (!aligner::DecodeAudioToStereo(audioFile, stereoSr, stereoPcm, err, 1200)) {
-                FailJob(job, "AUDIO_DECODE_FAILED", err.empty() ? "音频立体声解码失败" : err);
-                return;
-            }
-            if (job->cancelled.load()) { CancelFinishJob(job); return; }
-
-            updateStage("separating", "正在进行 NVS 人声分离...");
-            bool sepOk = false;
-            {
+            std::wstring vCacheDir = cfg.vocalCacheDir;
+            if (vCacheDir.empty()) {
                 auto& shared = GetSharedNvs();
                 std::lock_guard<std::mutex> nvsLk(shared.mu);
-                if (job->cancelled.load()) { CancelFinishJob(job); return; }
-                if (!shared.engine.Load(cfg.nvsDir, cfg.nvsModel, err)) {
-                    FailJob(job, "NVS_MODEL_MISSING", err.empty() ? "加载 NVS 模型失败" : err);
+                vCacheDir = shared.vocalCacheDir;
+            }
+            vCacheDir = VocalCache::ResolveCacheDir(vCacheDir, cfg.nvsDir);
+
+            bool cacheHit = VocalCache::TryLoad(
+                vCacheDir, cfg.songId, audioFile, cfg.nvsModel, 16000, pcm16k);
+            if (cacheHit) {
+                std::lock_guard<std::mutex> lk(job->mu);
+                job->state = "separating";
+                job->nvsDone = 1;
+                job->nvsTotal = 1;
+                job->stageLabel = "已命中人声分离缓存，复用纯人声...";
+            } else {
+                if (!NvsEngine::IsModelFilePresent(cfg.nvsDir, cfg.nvsModel)) {
+                    FailJob(job, "NVS_MODEL_MISSING", "人声分离模型缺失，请先下载 " + cfg.nvsModel);
                     return;
                 }
-                sepOk = shared.engine.SeparateStereoToMono(
-                    stereoPcm, stereoSr, 16000, pcm16k, job->cancelled,
-                    [&](int done, int total) {
-                        std::lock_guard<std::mutex> lk(job->mu);
-                        job->state = "separating";
-                        job->nvsDone = done;
-                        job->nvsTotal = total;
-                        job->stageLabel = "正在进行 NVS 人声分离 (" +
-                                          std::to_string(done) + "/" + std::to_string(total) + ")...";
-                    },
-                    err);
-            }
-            stereoPcm.clear();
-            stereoPcm.shrink_to_fit();
+                updateStage("decoding", "正在解码立体声音频...");
+                int stereoSr = 44100;
+                std::vector<float> stereoPcm;
+                if (!aligner::DecodeAudioToStereo(audioFile, stereoSr, stereoPcm, err, 1200)) {
+                    FailJob(job, "AUDIO_DECODE_FAILED", err.empty() ? "音频立体声解码失败" : err);
+                    return;
+                }
+                if (job->cancelled.load()) { CancelFinishJob(job); return; }
 
-            if (job->cancelled.load()) { CancelFinishJob(job); return; }
-            if (!sepOk) {
-                FailJob(job, "NVS_SEPARATION_FAILED", err.empty() ? "NVS 人声分离失败" : err);
-                return;
+                updateStage("separating", "正在进行 NVS 人声分离...");
+                bool sepOk = false;
+                {
+                    auto& shared = GetSharedNvs();
+                    std::lock_guard<std::mutex> nvsLk(shared.mu);
+                    if (job->cancelled.load()) { CancelFinishJob(job); return; }
+                    if (!shared.engine.Load(cfg.nvsDir, cfg.nvsModel, err)) {
+                        FailJob(job, "NVS_MODEL_MISSING", err.empty() ? "加载 NVS 模型失败" : err);
+                        return;
+                    }
+                    sepOk = shared.engine.SeparateStereoToMono(
+                        stereoPcm, stereoSr, 16000, pcm16k, job->cancelled,
+                        [&](int done, int total) {
+                            std::lock_guard<std::mutex> lk(job->mu);
+                            job->state = "separating";
+                            job->nvsDone = done;
+                            job->nvsTotal = total;
+                            job->stageLabel = "正在进行 NVS 人声分离 (" +
+                                              std::to_string(done) + "/" + std::to_string(total) + ")...";
+                        },
+                        err);
+                }
+                stereoPcm.clear();
+                stereoPcm.shrink_to_fit();
+
+                if (job->cancelled.load()) { CancelFinishJob(job); return; }
+                if (!sepOk) {
+                    FailJob(job, "NVS_SEPARATION_FAILED", err.empty() ? "NVS 人声分离失败" : err);
+                    return;
+                }
+
+                // 持久化写入人声分离结果缓存（写入失败不影响本次正常识别）
+                VocalCache::Save(vCacheDir, cfg.songId, audioFile, cfg.nvsModel, 16000, pcm16k);
             }
         } else {
             updateStage("decoding", "正在解码 16kHz 音频...");

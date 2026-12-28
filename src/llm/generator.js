@@ -280,6 +280,7 @@ export function createGenerator({
 
       const audioPath = (resolvedAudio && resolvedAudio.audioPath) || "";
       const modelsRoot = pathsObj.modelsRoot || "";
+      const vocalCacheDir = pathsObj.vocalCacheDir || "";
       const nvsModel = normalizeNvsModel(gCfg.nvsModel);
       const nvsDir = modelsRoot ? `${modelsRoot}\\nvs` : "";
 
@@ -301,6 +302,7 @@ export function createGenerator({
           songId: resolvedSongId,
           audioPath,
           cacheDir: ncmCacheDir,
+          vocalCacheDir,
           asrModel,
           langHint: gCfg.localAsrLang || "auto",
           useVocalSep: Boolean(gCfg.useVocalSep),
@@ -478,6 +480,9 @@ export function createGenerator({
       };
       if (nvsDir) {
         audioSource.nvsDir = nvsDir;
+      }
+      if (vocalCacheDir) {
+        audioSource.vocalCacheDir = vocalCacheDir;
       }
 
       const songMeta = (nativeBridge && typeof nativeBridge.getPlayingSongMeta === "function")

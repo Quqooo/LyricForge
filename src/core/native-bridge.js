@@ -77,6 +77,8 @@ export function syncNativeConfig(cfgOverride = null, pathsOverride = null) {
     JSON.stringify({
       modelType: profile.id,
       modelDir,
+      runtimeDir: paths.runtimeDir || "",
+      vocalCacheDir: paths.vocalCacheDir || "",
       numThreads: cfg?.align?.numThreads || 2,
       idleUnloadSec: Math.max(60, (cfg?.align?.idleUnloadMin || 5) * 60),
       nvsModel,

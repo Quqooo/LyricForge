@@ -230,6 +230,7 @@ let resolvedPaths = {
   dataRoot: "",
   forgeRoot: "",
   cacheDir: "",
+  vocalCacheDir: "",
   modelsRoot: "",
   runtimeDir: "",
   ncmAudioCacheDir: "",
@@ -255,6 +256,7 @@ export async function resolvePaths() {
 
   const forgeRoot = `${dataRoot}\\LyricForge`;
   const cacheDir = `${forgeRoot}\\cache`;
+  const vocalCacheDir = `${forgeRoot}\\vocal_cache`;
   const modelsRoot = `${forgeRoot}\\models`;
   const runtimeDir = `${forgeRoot}\\runtime`;
 
@@ -264,6 +266,7 @@ export async function resolvePaths() {
 
   await ensureDir(forgeRoot);
   await ensureDir(cacheDir);
+  await ensureDir(vocalCacheDir);
   await ensureDir(runtimeDir);
   await ensureDir(modelsRoot);
 
@@ -271,6 +274,7 @@ export async function resolvePaths() {
     dataRoot,
     forgeRoot,
     cacheDir,
+    vocalCacheDir,
     modelsRoot,
     runtimeDir,
     ncmAudioCacheDir,

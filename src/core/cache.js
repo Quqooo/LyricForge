@@ -7,6 +7,7 @@ export const MAX_CACHE_FILES = 500;
 
 const songWriteQueues = new Map();
 let customCacheDir = "";
+let customVocalCacheDir = "";
 
 export function setCacheDir(dir) {
   customCacheDir = String(dir || "").replace(/\//g, "\\").replace(/\\+$/, "");
@@ -14,6 +15,14 @@ export function setCacheDir(dir) {
 
 export function getCacheDir() {
   return customCacheDir || getPaths().cacheDir || "";
+}
+
+export function setVocalCacheDir(dir) {
+  customVocalCacheDir = String(dir || "").replace(/\//g, "\\").replace(/\\+$/, "");
+}
+
+export function getVocalCacheDir() {
+  return customVocalCacheDir || getPaths().vocalCacheDir || "";
 }
 
 export function safeCacheId(songId) {
@@ -172,6 +181,9 @@ function hasAnyBranchData(doc) {
 }
 
 export function clearCache({ branch = "all", songId = "" } = {}) {
+  if (branch === "vocal") {
+    return clearVocalCache({ songId });
+  }
   const targetFiles = songId
     ? (() => {
         const p = getCachePath(songId);
@@ -226,11 +238,63 @@ export function clearCache({ branch = "all", songId = "" } = {}) {
   return affected;
 }
 
+function listVocalCacheFilesSync() {
+  const dir = getVocalCacheDir();
+  if (!dir) return [];
+  try {
+    if (typeof betterncm_native === "undefined" || !betterncm_native.fs?.exists?.(dir)) return [];
+    const files = betterncm_native.fs.readDir?.(dir) || [];
+    return files.filter((f) => typeof f === "string" && /\.wav$/i.test(f));
+  } catch {
+    return [];
+  }
+}
+
+export function clearVocalCache({ songId = "" } = {}) {
+  const files = listVocalCacheFilesSync();
+  if (files.length === 0) return 0;
+  const prefix = songId ? `${safeCacheId(songId)}__` : "";
+  let removed = 0;
+  for (let i = 0; i < files.length; i++) {
+    const filePath = files[i];
+    if (prefix) {
+      const base = filePath.split(/[\\/]/).pop() || "";
+      if (!base.startsWith(prefix)) continue;
+    }
+    try {
+      betterncm_native?.fs?.remove?.(filePath);
+      removed++;
+    } catch {}
+  }
+  return removed;
+}
+
+export function getVocalCacheStats() {
+  const vocalCacheDir = getVocalCacheDir();
+  const files = listVocalCacheFilesSync();
+  let totalBytes = 0;
+  for (let i = 0; i < files.length; i++) {
+    try {
+      const props = betterncm_native?.fs?.getProperties?.(files[i]);
+      totalBytes += Number(props?.size) || 0;
+    } catch {}
+  }
+  return {
+    count: files.length,
+    totalBytes,
+    vocalCacheDir,
+  };
+}
+
 export function getCacheStats() {
   const cacheDir = getCacheDir();
   const files = listCacheFilesSync();
+  const vocal = getVocalCacheStats();
   return {
     count: files.length,
     cacheDir,
+    vocalCount: vocal.count,
+    vocalBytes: vocal.totalBytes,
+    vocalCacheDir: vocal.vocalCacheDir,
   };
 }
