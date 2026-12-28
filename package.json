@@ -1,0 +1,17 @@
+{
+  "name": "lyricforge-betterncm",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "LyricForge - 面向网易云音乐 3.x 的歌词生成、逐字对齐、智能翻译与音译一体化插件",
+  "scripts": {
+    "build:js": "node -e \"const fs=require('fs'),path=require('path'),cp=require('child_process');const localBin=path.resolve('node_modules/.bin/esbuild'+(process.platform==='win32'?'.cmd':''));const fallbackBin='F:/AI/Agent/BetterNCM/Plugins/LiteSync/node_modules/esbuild/bin/esbuild';const fallbackExe='F:/AI/Agent/BetterNCM/Plugins/LiteSync/node_modules/@esbuild/win32-x64/esbuild.exe';let bin=fs.existsSync(localBin)?localBin:(fs.existsSync(fallbackExe)?fallbackExe:fallbackBin);const args=['src/index.js','--bundle','--platform=browser','--format=iife','--target=chrome91','--outfile=dist/main.js'];if(!fs.existsSync(bin)){console.error('未找到 esbuild 可执行文件');process.exit(1);}fs.mkdirSync('dist',{recursive:true});const res=bin.endsWith('.cmd')||bin.endsWith('.exe')?cp.spawnSync(bin,args,{stdio:'inherit',shell:bin.endsWith('.cmd')}):cp.spawnSync(process.execPath,[bin,...args],{stdio:'inherit'});if(res.status!==0)process.exit(res.status||1);fs.copyFileSync('manifest.json','dist/manifest.json');if(fs.existsSync('style.css'))fs.copyFileSync('style.css','dist/style.css');\"",
+    "build:native": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File native/build.ps1",
+    "build": "npm run build:native && npm run build:js",
+    "test": "node --test tests/*.test.mjs",
+    "deploy": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File sync.ps1"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0"
+  }
+}

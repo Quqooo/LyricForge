@@ -1,0 +1,6 @@
+dist/
+node_modules/
+native/.build/
+native/third_party/lib/*.dll
+*.part
+*.log

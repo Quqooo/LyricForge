@@ -1,0 +1,247 @@
+// /api/song/lyric* 与 /api/cloud/lyric/get 源头拦截与 v2 缓存完整注入
+// 必须在 plugin.onLoad 首行同步安装，避免错过启动恢复播放的首批请求
+
+import * as defaultParser from "../core/lyric-parser.js";
+import * as defaultCache from "../core/cache.js";
+import { getConfig as defaultGetConfig } from "../core/config.js";
+import { getActiveProfile } from "../core/models.js";
+
+const MAX_META_FLAGS = 200;
+const songMetaFlags = new Map();
+
+let rawFetch = null;
+let installed = false;
+let deps = {
+  getConfig: defaultGetConfig,
+  cache: defaultCache,
+  parser: defaultParser,
+  getCurrentSongMeta: null,
+  onMetaRecorded: null,
+};
+
+function setSongMetaFlag(songId, flags) {
+  if (!songId) return;
+  if (songMetaFlags.size >= MAX_META_FLAGS && !songMetaFlags.has(songId)) {
+    const oldestKey = songMetaFlags.keys().next().value;
+    if (oldestKey !== undefined) songMetaFlags.delete(oldestKey);
+  }
+  songMetaFlags.set(String(songId), Object.assign({ at: Date.now() }, flags));
+}
+
+export function getSongMetaFlags(songId) {
+  if (!songId) return null;
+  return songMetaFlags.get(String(songId)) || null;
+}
+
+export function clearSongMetaFlagsForTest() {
+  songMetaFlags.clear();
+}
+
+export function extractLyricApiSongId(urlStr, init) {
+  if (!urlStr || typeof urlStr !== "string") return "";
+  if (!/\/api\/(?:song\/lyric|cloud\/lyric\/get)/i.test(urlStr)) return "";
+  try {
+    const origin =
+      typeof window !== "undefined" && window.location?.origin
+        ? window.location.origin
+        : "https://music.163.com";
+    const u = new URL(urlStr, origin);
+    let id = u.searchParams.get("id") || u.searchParams.get("songId") || "";
+    if (!id && typeof init?.body === "string") {
+      const params = new URLSearchParams(init.body);
+      id = params.get("id") || params.get("songId") || "";
+    }
+    if (id && id !== "0") return String(id);
+  } catch {}
+  try {
+    const fallbackId = deps.getCurrentSongMeta?.()?.songId || "";
+    return fallbackId && fallbackId !== "0" ? String(fallbackId) : "";
+  } catch {
+    return "";
+  }
+}
+
+function getProfileOrder(primaryId) {
+  const all = ["nla_v3", "sense_voice"];
+  const ordered = [];
+  if (primaryId && all.includes(primaryId)) ordered.push(primaryId);
+  for (let i = 0; i < all.length; i++) {
+    if (!ordered.includes(all[i])) ordered.push(all[i]);
+  }
+  return ordered;
+}
+
+function findMatchingAlignedYrc(lrcText, cacheDoc, activeProfileId, parser) {
+  const aligned = cacheDoc?.aligned;
+  if (aligned && typeof aligned === "object") {
+    const order = getProfileOrder(activeProfileId);
+    for (let i = 0; i < order.length; i++) {
+      const rec = aligned[order[i]];
+      if (!rec || rec.partial || !rec.lines || typeof rec.lines !== "object") continue;
+      const lineKeys = Object.keys(rec.lines);
+      if (!lineKeys.length) continue;
+      const total = Number(rec.totalLines) || 0;
+      if (total > 0 && lineKeys.length < Math.ceil(total * 0.85)) continue;
+      const yrc = parser.synthesizeYrcFromLrc(lrcText, rec);
+      if (yrc) return yrc;
+    }
+  }
+
+  const preAligned = cacheDoc?.preAligned;
+  if (preAligned && typeof preAligned === "object") {
+    const order = getProfileOrder(activeProfileId);
+    for (let i = 0; i < order.length; i++) {
+      const pre = preAligned[order[i]];
+      if (!pre || pre.partial || !Array.isArray(pre.items) || !pre.items.length) continue;
+      const yrc = parser.synthesizeYrcFromLrc(lrcText, pre.items);
+      if (yrc) return yrc;
+    }
+  }
+  return "";
+}
+
+export function installFetchInterceptor(options = {}) {
+  deps = {
+    getConfig: options.getConfig || defaultGetConfig,
+    cache: options.cache || defaultCache,
+    parser: options.parser || defaultParser,
+    getCurrentSongMeta: options.getCurrentSongMeta || null,
+    onMetaRecorded: options.onMetaRecorded || null,
+  };
+
+  if (installed || typeof window === "undefined" || typeof window.fetch !== "function") {
+    return;
+  }
+
+  rawFetch = window.fetch.bind(window);
+  installed = true;
+
+  window.fetch = async function patchedLyricForgeFetch(input, init) {
+    const res = await rawFetch(input, init);
+    if (!res || !res.ok) return res;
+
+    const reqUrl = typeof input === "string" ? input : input?.url || "";
+    const songId = extractLyricApiSongId(reqUrl, init);
+    if (!songId) return res;
+
+    try {
+      const data = await res.clone().json();
+      if (!data || typeof data !== "object") return res;
+
+      const parser = deps.parser;
+      const isPureMusic = parser.isPureMusicPayload(data);
+      const noOfficialLyrics = parser.isNoLyricsPayload(data);
+      const metaFlag = {
+        nolyric: Boolean(data.nolyric),
+        uncollected: Boolean(data.uncollected),
+        code400: data.data === -400,
+        noOfficialLyrics,
+        isPureMusic,
+      };
+      setSongMetaFlag(songId, metaFlag);
+      try {
+        deps.onMetaRecorded?.(songId, metaFlag);
+      } catch {}
+
+      const cacheDoc = deps.cache?.readSongCache?.(songId);
+      if (!cacheDoc || typeof cacheDoc !== "object") return res;
+
+      const cfg = deps.getConfig?.() || {};
+      const isCloudShape =
+        typeof data.lrc === "string" || /\/api\/cloud\/lyric\/get/i.test(reqUrl);
+      const patched = Object.assign({}, data);
+      let changed = false;
+
+      // 1. 注入 generated 原词（仅当官方无有效歌词且存在 generated.lrc 时）
+      if ((noOfficialLyrics || isPureMusic) && cacheDoc.generated?.lrc) {
+        if (isCloudShape) {
+          patched.lrc = cacheDoc.generated.lrc;
+        } else {
+          patched.lrc = { version: 1, lyric: cacheDoc.generated.lrc };
+        }
+        delete patched.nolyric;
+        delete patched.uncollected;
+        if (patched.data === -400) delete patched.data;
+        if (patched.code !== 200) patched.code = 200;
+        changed = true;
+      }
+
+      const lrcText =
+        typeof patched.lrc === "string" ? patched.lrc : patched?.lrc?.lyric || "";
+      if (!lrcText || !lrcText.trim()) {
+        if (!changed) return res;
+      } else {
+        const lrcEntries = parser.parseLrcEntries(lrcText);
+        const isSynced = lrcEntries.length > 0;
+
+        // 2. 注入 yrc（官方无 yrc 且原词带时间轴时）
+        const existingYrc =
+          typeof patched.yrc === "string" ? patched.yrc : patched?.yrc?.lyric || "";
+        if (
+          isSynced &&
+          (!existingYrc || !existingYrc.trim()) &&
+          cfg?.align?.enabled !== false
+        ) {
+          const activeProfileId = getActiveProfile(cfg).id;
+          const yrcText = findMatchingAlignedYrc(lrcText, cacheDoc, activeProfileId, parser);
+          if (yrcText) {
+            patched.yrc = isCloudShape ? yrcText : { version: 1, lyric: yrcText };
+            changed = true;
+          }
+        }
+
+        // 3. 仅当原词带时间轴时注入 tlyric / romalrc；无时间轴交由运行时 LyricSink amend 推送
+        if (isSynced) {
+          const existingT =
+            (typeof patched.tlyric === "string" ? patched.tlyric : patched?.tlyric?.lyric) ||
+            (typeof patched.ytlrc === "string" ? patched.ytlrc : patched?.ytlrc?.lyric) ||
+            "";
+          if (!existingT.trim() && cacheDoc.translated?.lines) {
+            const tText = parser.synthesizeLrcFromLines(lrcText, cacheDoc.translated);
+            if (tText) {
+              patched.tlyric = isCloudShape ? tText : { version: 1, lyric: tText };
+              changed = true;
+            }
+          }
+
+          const existingR =
+            (typeof patched.romalrc === "string" ? patched.romalrc : patched?.romalrc?.lyric) ||
+            (typeof patched.yromalrc === "string"
+              ? patched.yromalrc
+              : patched?.yromalrc?.lyric) ||
+            "";
+          if (!existingR.trim() && cacheDoc.romanized?.lines) {
+            const rText = parser.synthesizeLrcFromLines(lrcText, cacheDoc.romanized);
+            if (rText) {
+              patched.romalrc = isCloudShape ? rText : { version: 1, lyric: rText };
+              changed = true;
+            }
+          }
+        }
+      }
+
+      if (!changed) return res;
+
+      const headers = new Headers(res.headers);
+      headers.delete("content-length");
+      headers.delete("content-encoding");
+      headers.set("content-type", "application/json; charset=utf-8");
+
+      return new Response(JSON.stringify(patched), {
+        status: res.status,
+        statusText: res.statusText,
+        headers,
+      });
+    } catch {
+      return res;
+    }
+  };
+}
+
+export function uninstallFetchInterceptor() {
+  if (installed && rawFetch && typeof window !== "undefined") {
+    window.fetch = rawFetch;
+    installed = false;
+    rawFetch = null;
+  }
+}
