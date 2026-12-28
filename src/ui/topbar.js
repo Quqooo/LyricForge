@@ -10,6 +10,7 @@ const ACTIVE_TASK_STRINGS = {
   separating: true,
   vad: true,
   transcribing: true,
+  polishing: true,
   connecting: true,
   busy: true,
   pending: true,
@@ -40,6 +41,7 @@ function getTaskLabel(key, val) {
   if (status === "separating") return `${label}（人声分离中）`;
   if (status === "vad") return `${label}（VAD 切句中）`;
   if (status === "transcribing") return `${label}（本地识别中）`;
+  if (status === "polishing") return `${label}（LLM 润色分行中）`;
   if (val && typeof val === "object" && val.stageLabel) {
     return `${label}（${val.stageLabel}）`;
   }

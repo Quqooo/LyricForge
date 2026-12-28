@@ -93,9 +93,11 @@ public:
     }
 
     // lang: "auto", "zh", "en", "ja", "yue", "ko"
+    // withItn: false 时走 without_itn（供 CTC 强制对齐使用）；true 时走 with_itn（输出标点，供本地 ASR 歌词生成使用）
     // 输出 logits: [outT, outV]（已剔除 SenseVoice 前 4 个前缀帧）
     bool RunWindow(const float* pcm, size_t numSamples, const std::string& lang,
-                   std::vector<float>& outLogits, int& outT, int& outV, std::string& errOut) {
+                   std::vector<float>& outLogits, int& outT, int& outV, std::string& errOut,
+                   bool withItn = false) {
         outLogits.clear();
         outT = 0;
         outV = 0;
@@ -116,7 +118,7 @@ public:
         int64_t s1Shape[1] = {1};
         int32_t xLenVal = numFrames;
         int32_t langVal = ResolveLangId(lang);
-        int32_t normVal = withoutItnId_;
+        int32_t normVal = withItn ? withItnId_ : withoutItnId_;
 
         OrtValue* xTensor = nullptr;
         OrtValue* lenTensor = nullptr;
@@ -210,6 +212,7 @@ private:
     int langYueId_ = 7;
     int langJaId_ = 11;
     int langKoId_ = 12;
+    int withItnId_ = 14;
     int withoutItnId_ = 15;
 
     std::vector<float> negMean_;
@@ -303,6 +306,7 @@ private:
         langYueId_ = getInt("lang_yue", 7);
         langJaId_ = getInt("lang_ja", 11);
         langKoId_ = getInt("lang_ko", 12);
+        withItnId_ = getInt("with_itn", 14);
         withoutItnId_ = getInt("without_itn", 15);
 
         parseFloats(getStr("neg_mean"), negMean_);

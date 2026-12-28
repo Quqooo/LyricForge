@@ -1,5 +1,9 @@
 // M3 本地人声分离（NVS）+ Silero VAD + 本地轻量离线 ASR 调度层
 
+import { splitAsrLine, splitAsrLines, splitSentenceText } from "./line-splitter.js";
+
+export { splitAsrLine, splitAsrLines, splitSentenceText };
+
 export const M3_STATUS = {
   implemented: true,
   reason: "",
@@ -338,22 +342,30 @@ export async function transcribeLocalLyrics({
         const text = String(rawItem.text || "").trim();
         if (!text) continue;
 
-        const idx = typeof rawItem.index === "number" ? rawItem.index : lines.length;
-        if (seenIndices.has(idx)) continue;
-        seenIndices.add(idx);
+        const rawIdx = typeof rawItem.index === "number" ? rawItem.index : seenIndices.size;
+        if (seenIndices.has(rawIdx)) continue;
+        seenIndices.add(rawIdx);
 
-        const startMs = Math.max(0, Math.round(Number(rawItem.startMs) || 0));
-        const endMs = Math.max(startMs, Math.round(Number(rawItem.endMs) || startMs));
-        const lineObj = {
-          index: idx,
-          startMs,
-          endMs,
+        const subLines = splitAsrLine({
+          startMs: rawItem.startMs,
+          endMs: rawItem.endMs,
           text,
-        };
-        lines.push(lineObj);
-        hadNewLines = true;
-        if (typeof onLine === "function") {
-          onLine(lineObj, lines.length);
+        });
+
+        for (let j = 0; j < subLines.length; j++) {
+          const lineObj = {
+            index: lines.length,
+            rawIndex: rawIdx,
+            subIndex: j,
+            startMs: subLines[j].startMs,
+            endMs: subLines[j].endMs,
+            text: subLines[j].text,
+          };
+          lines.push(lineObj);
+          hadNewLines = true;
+          if (typeof onLine === "function") {
+            onLine(lineObj, lines.length);
+          }
         }
       }
 
@@ -370,7 +382,14 @@ export async function transcribeLocalLyrics({
       }
 
       if (pollRes.state === "done") {
-        lines.sort((a, b) => a.index - b.index);
+        lines.sort((a, b) => {
+          if (a.rawIndex !== b.rawIndex) return a.rawIndex - b.rawIndex;
+          if (a.subIndex !== b.subIndex) return a.subIndex - b.subIndex;
+          return a.index - b.index;
+        });
+        for (let i = 0; i < lines.length; i++) {
+          lines[i].index = i;
+        }
         const plainLines = lines.map((l) => l.text);
         const roughLrc = formatRoughLrc(lines);
         if (plainLines.length === 0) {

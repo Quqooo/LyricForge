@@ -406,14 +406,49 @@ export function createGenerateTab({
     vadThresholdRange.el
   );
 
+  const badgePolish = createBadge(
+    gen.localAsrPolish ? "LLM 润色已启用" : "仅本地规则分句",
+    gen.localAsrPolish ? "ok" : "muted"
+  );
+  const swLocalPolish = createSwitch(Boolean(gen.localAsrPolish), (checked) => {
+    savePatch({ localAsrPolish: checked });
+    badgePolish.set(checked ? "LLM 润色已启用" : "仅本地规则分句", checked ? "ok" : "muted");
+    rowPolishPrompt.el.classList.toggle("is-hidden", !checked);
+  });
+  const rowLocalPolish = createRow(
+    "识别后使用文本 LLM 润色分行与纠错",
+    "复用「翻译」分页已配置的文本 LLM（无需额外配置接口），在 NLA v3 对齐前按演唱节奏断行并修正明显同音错字；若接口未配置或失败将自动回退本地规则分句",
+    swLocalPolish.el,
+    { badgeEl: badgePolish.el }
+  );
+
+  const polishPromptEditor = createPromptEditor({
+    label: "自定义润色分行提示词",
+    desc: "可微调断行长度偏好与错字纠偏力度；底部输出格式约束不可编辑",
+    value: gen.polishPrompt || "",
+    defaultText: DEFAULT_PROMPTS.polish,
+    readonlyConstraint: FORMAT_CONSTRAINTS.polish,
+    onSave: (val) => {
+      savePatch({ polishPrompt: val });
+    },
+    onReset: () => {
+      savePatch({ polishPrompt: "" });
+    },
+  });
+  const rowPolishPrompt = createRow("", "", polishPromptEditor.el, { stack: true });
+  rowPolishPrompt.labelEl.style.display = "none";
+  rowPolishPrompt.el.classList.toggle("is-hidden", !gen.localAsrPolish);
+
   const localAsrNote = document.createElement("div");
   localAsrNote.className = "lf-note";
   localAsrNote.textContent =
-    "闭环流水线：44.1/48 kHz 立体声解码 →（可选 NVS 人声分离）→ 16 kHz 单声道 + Silero VAD 切句 → 本地 ASR 转写纯文本 → NLA v3 无时间轴盲对齐（20 ms 逐字）→（可选流式翻译/音译）→ v2 分片缓存。";
+    "闭环流水线：44.1/48 kHz 立体声解码 →（可选 NVS 人声分离）→ 16 kHz 单声道 + Silero VAD 切句（≤9 s 气口切分）→ 本地 ASR 转写 + 标点/气口均衡分句 →（可选文本 LLM 润色纠错）→ NLA v3 无时间轴盲对齐（20 ms 逐字）→（可选流式翻译/音译）→ v2 分片缓存。";
 
   cardLocalAsr.el.appendChild(rowLocalAsrModel.el);
   cardLocalAsr.el.appendChild(rowLocalAsrLang.el);
   cardLocalAsr.el.appendChild(rowVadThreshold.el);
+  cardLocalAsr.el.appendChild(rowLocalPolish.el);
+  cardLocalAsr.el.appendChild(rowPolishPrompt.el);
   cardLocalAsr.el.appendChild(localAsrNote);
   el.appendChild(cardLocalAsr.el);
 
@@ -728,6 +763,15 @@ export function createGenerateTab({
     vadThresholdRange.setValue(
       Number.isFinite(Number(latest.vadThreshold)) ? Number(latest.vadThreshold) : 0.45
     );
+    const polishOn = Boolean(latest.localAsrPolish);
+    swLocalPolish.setChecked(polishOn);
+    badgePolish.set(polishOn ? "LLM 润色已启用" : "仅本地规则分句", polishOn ? "ok" : "muted");
+    rowPolishPrompt.el.classList.toggle("is-hidden", !polishOn);
+    polishPromptEditor.setContent({
+      value: latest.polishPrompt || "",
+      defaultText: DEFAULT_PROMPTS.polish,
+      readonlyConstraint: FORMAT_CONSTRAINTS.polish,
+    });
 
     slotNvs.setProfile(nvsModelToProfileId(nvsModel));
     slotVad.setProfile("silero_vad");

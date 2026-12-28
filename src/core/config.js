@@ -23,6 +23,8 @@ export const DEFAULT_CONFIG = {
     qwenAsrMirror: "hf_mirror",   // "hf_mirror" | "huggingface"
     vadMirror: "ghproxy",         // "github" | "ghproxy"
     vadThreshold: 0.45,           // [0.10, 0.90] Silero VAD 语音判定阈值
+    localAsrPolish: false,        // 本地 ASR 识别后是否使用文本 LLM 轻量润色分行与纠错（复用翻译端点）
+    polishPrompt: "",             // 空字符串时回退 DEFAULT_PROMPTS.polish
     audioSampleRate: 16000,
     audioBitrateKbps: 40,         // 32 | 40 | 48
     endpoint: {
@@ -166,6 +168,8 @@ function normalizeConfig(cfg) {
   merged.generate.audioSampleRate = Number(merged.generate.audioSampleRate) || 16000;
   merged.generate.auto = Boolean(merged.generate.auto);
   merged.generate.useVocalSep = Boolean(merged.generate.useVocalSep);
+  merged.generate.localAsrPolish = Boolean(merged.generate.localAsrPolish);
+  merged.generate.polishPrompt = typeof merged.generate.polishPrompt === "string" ? merged.generate.polishPrompt : "";
 
   if (!validProtocols.includes(merged.translate.endpoint.protocol)) {
     merged.translate.endpoint.protocol = DEFAULT_CONFIG.translate.endpoint.protocol;

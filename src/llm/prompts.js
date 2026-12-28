@@ -12,6 +12,8 @@ export const DEFAULT_PROMPTS = {
     "你是一名专业歌词翻译与注音助手。请同时为每句歌词提供自然流畅的简体中文翻译与准确易读的拉丁化音译/罗马音，保持每句原意、情感与节奏感，不要合并或遗漏任何一句。",
   generate:
     "你是一名专业音乐听写与歌词转写助手。请仔细聆听音频中的人声演唱内容，完整准确地听写识别歌词正文（包含外语、方言、叠词与重复副歌），不要脑补未唱出的段落，也不要输出歌曲介绍或无关说明。",
+  polish:
+    "你是一名专业歌词校对与排版编辑。下面提供的是本地语音识别（ASR）生成的歌词草稿，可能存在同音错别字、方言误识以及分句过长或断句不自然的问题。请结合上下文、韵脚与语种（普通话/粤语/英语/日语/韩语等），修正明显识别错字，并按自然演唱节奏重新断行（单行尽量控制在 6–20 个中文字符或 4–12 个英文词以内，去掉行尾句号和多余逗号，保留问号和感叹号）。严禁翻译成其他语言、改写原意、删减重复副歌或凭空补写未唱出的段落。",
 };
 
 /**
@@ -26,6 +28,8 @@ export const FORMAT_CONSTRAINTS = {
     "每句依次输出两行，严格按：\n[行号|T] 译文\n[行号|R] 音译\n格式逐句输出，行号与输入一一对应，不要输出额外解释、标题或代码块。",
   generate:
     "请直接逐行输出歌词文本；如果能够确认时间，每行可使用 [mm:ss.xx] 歌词 格式；否则每行输出一句纯文本歌词即可。不要输出评论、标题、解释或代码块。",
+  polish:
+    "请直接逐行输出整理后的纯文本歌词，每行一句；不要添加时间戳、行号、段落标记（如 [Verse]/[Chorus]）、解释说明或 Markdown 代码块。",
 };
 
 /**
@@ -96,4 +100,20 @@ export function buildGenerateUserPrompt(songMeta = {}) {
   if (songMeta && songMeta.album) parts.push(`专辑：${songMeta.album}`);
   const metaLine = parts.length > 0 ? `参考曲目信息（${parts.join("，")}）。\n` : "";
   return `${metaLine}请根据附带的完整音频，准确听写并输出完整歌词。`;
+}
+
+/**
+ * 构造本地 ASR 文本润色分行请求的用户提示词
+ * @param {string[]} plainLines
+ * @param {{ title?: string, artist?: string, album?: string }} [songMeta]
+ * @returns {string}
+ */
+export function buildPolishUserPrompt(plainLines, songMeta = {}) {
+  const parts = [];
+  if (songMeta && songMeta.title) parts.push(`歌名：${songMeta.title}`);
+  if (songMeta && songMeta.artist) parts.push(`歌手：${songMeta.artist}`);
+  if (songMeta && songMeta.album) parts.push(`专辑：${songMeta.album}`);
+  const metaLine = parts.length > 0 ? `参考曲目信息（${parts.join("，")}）。\n\n` : "";
+  const body = Array.isArray(plainLines) ? plainLines.join("\n") : String(plainLines || "");
+  return `${metaLine}以下是本地 ASR 识别出的原始歌词草稿，请按演唱节奏整理分行并修正明显同音错字：\n${body}`;
 }

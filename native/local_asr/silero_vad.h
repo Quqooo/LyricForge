@@ -25,10 +25,10 @@ public:
     static constexpr int kWindowSamples = 512;
     static constexpr int kContextSamplesV5 = 64;
     static constexpr int kMinSpeechMs = 250;
-    static constexpr int kMinSilenceMs = 400;
-    static constexpr int kSpeechPadMs = 150;
-    static constexpr int kMaxSegmentMs = 15000;
-    static constexpr int kSplitMinOffsetMs = 10000;
+    static constexpr int kMinSilenceMs = 280;
+    static constexpr int kSpeechPadMs = 120;
+    static constexpr int kMaxSegmentMs = 9000;
+    static constexpr int kSplitMinOffsetMs = 5500;
 
     SileroVadDetector() = default;
     ~SileroVadDetector() override { Unload(); }
@@ -218,7 +218,20 @@ public:
             }
         }
 
-        // 将超过 15000ms 的超长句段在 [10000ms, 15000ms] 内能量/概率最低波谷处切分
+        // 将超过 kMaxSegmentMs (9000ms) 的超长句段在 [5500ms, 9000ms] 内按 VAD 概率最低谷或最低能量气口切分
+        auto chunkEnergy = [&](size_t chunkIdx) -> float {
+            const size_t startOff = chunkIdx * kWindowSamples;
+            if (startOff >= totalSamples) return 0.0f;
+            const size_t endOff = (std::min)(totalSamples, startOff + static_cast<size_t>(kWindowSamples));
+            double sumSq = 0.0;
+            for (size_t k = startOff; k < endOff; ++k) {
+                const float v = pcm16k[k];
+                sumSq += static_cast<double>(v) * static_cast<double>(v);
+            }
+            const size_t count = endOff - startOff;
+            return count > 0 ? static_cast<float>(sumSq / static_cast<double>(count)) : 0.0f;
+        };
+
         for (const auto& rs : rawSegs) {
             int sMs = static_cast<int>(static_cast<int64_t>(rs.startSample) * 1000 / kSampleRate);
             int eMs = static_cast<int>(static_cast<int64_t>(rs.endSample) * 1000 / kSampleRate);
@@ -230,18 +243,36 @@ public:
                 c0 = (std::min)(c0, numChunks - 1);
                 c1 = (std::min)(c1, numChunks - 1);
 
-                size_t bestChunk = c1;
+                size_t bestProbChunk = c1;
                 float minProb = 2.0f;
                 for (size_t c = c0; c <= c1; ++c) {
                     if (probs[c] < minProb) {
                         minProb = probs[c];
-                        bestChunk = c;
+                        bestProbChunk = c;
                     }
                 }
-                // 若区间内概率完全平坦，直接于 15000ms 处切分
+
+                size_t chosenChunk = c1;
+                if (minProb < threshold && bestProbChunk >= c0 && bestProbChunk <= c1) {
+                    // VAD 区间内存在明显人声停顿谷底
+                    chosenChunk = bestProbChunk;
+                } else {
+                    // 连续说唱/高密人声场景 VAD 概率持续高于阈值：改选窗口内短时能量最低的气口/辅音谷底
+                    float minE = 1e30f;
+                    size_t bestEChunk = (c0 + c1) / 2;
+                    for (size_t c = c0; c <= c1; ++c) {
+                        const float e = chunkEnergy(c);
+                        if (e < minE) {
+                            minE = e;
+                            bestEChunk = c;
+                        }
+                    }
+                    chosenChunk = bestEChunk;
+                }
+
                 int splitMs = searchEndMs;
-                if (bestChunk >= c0 && bestChunk < c1 && minProb < probs[c0] + 1e-5f) {
-                    int candidateMs = static_cast<int>(static_cast<int64_t>(bestChunk) * kWindowSamples * 1000 / kSampleRate);
+                if (chosenChunk >= c0 && chosenChunk <= c1) {
+                    int candidateMs = static_cast<int>(static_cast<int64_t>(chosenChunk) * kWindowSamples * 1000 / kSampleRate);
                     if (candidateMs >= searchStartMs && candidateMs <= searchEndMs) {
                         splitMs = candidateMs;
                     }

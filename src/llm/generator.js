@@ -1,12 +1,18 @@
 // 无模型白名单限制的原生音频 / 本地离线 ASR 歌词生成器
 
 import { streamLlmRequest } from "./client.js";
-import { buildGenerateUserPrompt, buildSystemPrompt } from "./prompts.js";
+import {
+  buildGenerateUserPrompt,
+  buildPolishUserPrompt,
+  buildSystemPrompt,
+} from "./prompts.js";
 import { isEndpointReady } from "./translator.js";
 import { transcribeLocalLyrics, normalizeNvsModel } from "../local_asr/index.js";
 
 const LRC_TIMESTAMP_RE = /^\s*\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]/;
 const LRC_METADATA_TAG_RE = /^\s*\[(ti|ar|al|by|offset|re|ve):[^\]]*\]\s*$/i;
+const POLISH_SECTION_TAG_RE = /^\s*\[(?:verse|chorus|bridge|intro|outro|pre-?chorus|hook|rap|interlude|solo|part|主歌|副歌|间奏|前奏|尾奏|桥段)[^\]]*\]\s*$/i;
+const POLISH_INDEX_PREFIX_RE = /^\s*(?:\[\d+(?:\|[A-Z])?\]|\d+[.)、])\s*/;
 
 /**
  * 安全更新 stateStore
@@ -120,6 +126,46 @@ export function parseGeneratedLyricsOutput(rawText) {
     plainLines,
     hasTimestamps,
   };
+}
+
+/**
+ * 解析文本 LLM 润色分行输出，剥离代码围栏、误加时间戳、行号前缀与段落标记
+ * @param {string} rawText
+ * @returns {string[]}
+ */
+export function parsePolishedLyricsOutput(rawText) {
+  const text = String(rawText || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+  if (!text) return [];
+  const rawLines = text.split("\n");
+  const out = [];
+  for (let i = 0; i < rawLines.length; i++) {
+    let line = rawLines[i].trim();
+    if (!line) continue;
+    if (/^```/.test(line)) continue;
+    if (LRC_METADATA_TAG_RE.test(line)) continue;
+    if (POLISH_SECTION_TAG_RE.test(line)) continue;
+    line = line.replace(LRC_TIMESTAMP_RE, "").trim();
+    line = line.replace(POLISH_INDEX_PREFIX_RE, "").trim();
+    if (!line) continue;
+    out.push(line);
+  }
+  return out;
+}
+
+function countNonSpaceChars(lines) {
+  let n = 0;
+  for (let i = 0; i < lines.length; i++) {
+    n += String(lines[i] || "").replace(/\s+/g, "").length;
+  }
+  return n;
+}
+
+function resolvePolishEndpoint(cfg) {
+  const transEp = cfg?.translate?.endpoint;
+  if (isEndpointReady(transEp)) return transEp;
+  const genEp = cfg?.generate?.endpoint;
+  if (isEndpointReady(genEp)) return genEp;
+  return null;
 }
 
 /**
@@ -302,16 +348,78 @@ export function createGenerator({
           },
         });
 
-        const plainLines = Array.isArray(asrRes && asrRes.plainLines) ? asrRes.plainLines : [];
-        if (plainLines.length === 0) {
+        const rawPlainLines = Array.isArray(asrRes && asrRes.plainLines) ? asrRes.plainLines : [];
+        if (rawPlainLines.length === 0) {
           const err = new Error("未检测到有效人声片段（可能为纯音乐）");
           err.errorCode = "NO_SPEECH_DETECTED";
           throw err;
         }
 
-        const plainText = plainLines.join("\n");
+        let finalLines = rawPlainLines;
+        let polished = false;
+        let polishNote = "";
+
+        if (gCfg.localAsrPolish) {
+          const polishEp = resolvePolishEndpoint(cfg);
+          if (!polishEp) {
+            polishNote = "（未配置可用文本 LLM，已使用本地规则分句）";
+          } else {
+            notifyState(stateStore, {
+              songId: resolvedSongId,
+              generateState: "polishing",
+              hint: "正在使用文本 LLM 润色分行与纠错...",
+            });
+            try {
+              const songMeta =
+                nativeBridge && typeof nativeBridge.getPlayingSongMeta === "function"
+                  ? nativeBridge.getPlayingSongMeta() || {}
+                  : {};
+              const polishTransport =
+                transport && typeof (transport.httpStart || transport.startHttp) === "function"
+                  ? transport
+                  : undefined;
+
+              let collectedPolish = "";
+              const polishRes = await streamLlmRequest({
+                endpoint: polishEp,
+                systemPrompt: buildSystemPrompt("polish", gCfg.polishPrompt),
+                userPrompt: buildPolishUserPrompt(rawPlainLines, songMeta),
+                withAudio: false,
+                proxy: cfg.proxy,
+                signal: controller.signal,
+                nativeBridge,
+                transport: polishTransport,
+                onTextDelta: (chunk) => {
+                  collectedPolish += chunk;
+                },
+              });
+
+              const candidateLines = parsePolishedLyricsOutput(
+                collectedPolish || (polishRes && polishRes.text) || ""
+              );
+              const origChars = Math.max(1, countNonSpaceChars(rawPlainLines));
+              const nextChars = countNonSpaceChars(candidateLines);
+              const ratio = nextChars / origChars;
+
+              if (candidateLines.length > 0 && ratio >= 0.35 && ratio <= 2.2) {
+                finalLines = candidateLines;
+                polished = true;
+              } else {
+                polishNote = "（LLM 润色结果异常，已回退本地规则分句）";
+              }
+            } catch (polishErr) {
+              if (polishErr && polishErr.isCancelled) {
+                throw polishErr;
+              }
+              console.warn("[LyricForge] 本地 ASR 文本 LLM 润色失败，已回退本地规则分句:", polishErr);
+              polishNote = "（LLM 润色失败，已回退本地规则分句）";
+            }
+          }
+        }
+
+        const plainText = finalLines.join("\n");
         const roughLrc = (asrRes && asrRes.roughLrc) || "";
-        const providerStr = `local:${asrModel}`;
+        const providerStr = polished ? `local:${asrModel}+llm` : `local:${asrModel}`;
         const now = Date.now();
 
         await updateCacheBranchSafe(cache, resolvedSongId, (doc) => {
@@ -319,9 +427,10 @@ export function createGenerator({
           next.generated = {
             provider: providerStr,
             mode: "local_asr",
+            polished,
             lrc: plainText,
             roughLrc,
-            plainLines,
+            plainLines: finalLines,
             hasTimestamps: false,
             savedAt: now,
           };
@@ -331,13 +440,15 @@ export function createGenerator({
 
         // hasTimestamps = false 保证 window.currentLyrics.unsynced = true，驱动 NLA v3 无约束盲对齐
         if (sink && typeof sink.applyGeneratedLyrics === "function") {
-          sink.applyGeneratedLyrics(resolvedSongId, plainText, plainLines, false);
+          sink.applyGeneratedLyrics(resolvedSongId, plainText, finalLines, false);
         }
 
         notifyState(stateStore, {
           songId: resolvedSongId,
           generateState: "done",
-          hint: `本地识别完成（共 ${plainLines.length} 句）`,
+          hint: polished
+            ? `本地识别并润色完成（共 ${finalLines.length} 句）`
+            : `本地识别完成（共 ${finalLines.length} 句）${polishNote}`,
           error: "",
         });
 
@@ -345,9 +456,10 @@ export function createGenerator({
           ok: true,
           songId: resolvedSongId,
           mode: "local_asr",
+          polished,
           lrc: plainText,
           roughLrc,
-          plainLines,
+          plainLines: finalLines,
           hasTimestamps: false,
           provider: providerStr,
         };
