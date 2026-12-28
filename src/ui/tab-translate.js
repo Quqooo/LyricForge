@@ -40,16 +40,22 @@ const STREAM_GRANULARITY_OPTIONS = [
   { value: "char", label: "char · 逐字流式增量（预留协议）" },
 ];
 
-export function createTranslateTab({ getConfig, updateConfig, saveConfig }) {
+export function createTranslateTab({ getConfig, updateConfig, saveConfig, events } = {}) {
   const el = document.createElement("div");
   el.className = "lf-tab-panel";
 
   function savePatch(trPatch) {
-    const cur = getConfig() || {};
-    updateConfig({
-      translate: Object.assign({}, cur.translate || {}, trPatch),
-    });
-    saveConfig();
+    const cur = (typeof getConfig === "function" ? getConfig() : null) || {};
+    const next =
+      updateConfig?.({
+        translate: Object.assign({}, cur.translate || {}, trPatch),
+      }) ||
+      Object.assign({}, cur, { translate: Object.assign({}, cur.translate || {}, trPatch) });
+    saveConfig?.();
+    if (events && typeof events.emit === "function") {
+      events.emit("config-changed", next);
+    }
+    return next;
   }
 
   const cfg = getConfig() || {};

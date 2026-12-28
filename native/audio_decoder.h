@@ -439,17 +439,9 @@ inline bool ParseNcmStream(HANDLE hFile, uint64_t fileSize, AudioStreamReader& r
     return true;
 }
 
-// 解码整首音频为指定采样率单声道 float32 PCM（范围 [-1, 1]）
-// 支持普通音频（MP3/FLAC/WAV 等）、网易云 .uc/.uc! 异或缓存与 .ncm 加密容器
-inline bool DecodeAudioToMono(const std::wstring& path, int targetSampleRate,
-                              std::vector<float>& pcmOut, std::string& errOut,
-                              bool applyHpf = true, int maxDurationSec = 600) {
-    pcmOut.clear();
-    if (targetSampleRate <= 0) targetSampleRate = 16000;
-    targetSampleRate = (std::max)(8000, (std::min)(targetSampleRate, 48000));
-    if (maxDurationSec <= 0) maxDurationSec = 600;
-    maxDurationSec = (std::max)(1, (std::min)(maxDurationSec, 1800));
-
+inline bool OpenAudioStreamReader(const std::wstring& path, AudioStreamReader& reader,
+                                  bool& isNcmOut, std::string& errOut) {
+    isNcmOut = false;
     HANDLE hFile = CreateFileW(
         path.c_str(), GENERIC_READ,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -463,18 +455,19 @@ inline bool DecodeAudioToMono(const std::wstring& path, int targetSampleRate,
     LARGE_INTEGER fileSize = {};
     GetFileSizeEx(hFile, &fileSize);
 
-    AudioStreamReader reader;
+    reader = AudioStreamReader{};
     reader.hFile = hFile;
     reader.fileSize = static_cast<uint64_t>(fileSize.QuadPart);
     reader.dataOffset = 0;
     reader.dataSize = reader.fileSize;
 
     uint8_t magic[8] = {};
-    bool isNcm = ReadAt(hFile, 0, magic, 8) && memcmp(magic, "CTENFDAM", 8) == 0;
-    if (isNcm) {
+    isNcmOut = ReadAt(hFile, 0, magic, 8) && memcmp(magic, "CTENFDAM", 8) == 0;
+    if (isNcmOut) {
         std::string ncmErr;
         if (!ParseNcmStream(hFile, reader.fileSize, reader, ncmErr)) {
             CloseHandle(hFile);
+            reader.hFile = INVALID_HANDLE_VALUE;
             errOut = "NCM 解析失败: " + ncmErr;
             return false;
         }
@@ -486,6 +479,7 @@ inline bool DecodeAudioToMono(const std::wstring& path, int targetSampleRate,
             if (ResolveNcmCacheContiguousPrefix(path, reader.fileSize, prefixBytes, isComplete)) {
                 if (prefixBytes < 65536) {
                     CloseHandle(hFile);
+                    reader.hFile = INVALID_HANDLE_VALUE;
                     errOut = "网易云缓存前段尚未就绪";
                     return false;
                 }
@@ -493,12 +487,31 @@ inline bool DecodeAudioToMono(const std::wstring& path, int targetSampleRate,
             }
         }
     }
+    return true;
+}
+
+// 解码整首音频为指定采样率单声道 float32 PCM（范围 [-1, 1]）
+// 支持普通音频（MP3/FLAC/WAV 等）、网易云 .uc/.uc! 异或缓存与 .ncm 加密容器
+inline bool DecodeAudioToMono(const std::wstring& path, int targetSampleRate,
+                              std::vector<float>& pcmOut, std::string& errOut,
+                              bool applyHpf = true, int maxDurationSec = 600) {
+    pcmOut.clear();
+    if (targetSampleRate <= 0) targetSampleRate = 16000;
+    targetSampleRate = (std::max)(8000, (std::min)(targetSampleRate, 48000));
+    if (maxDurationSec <= 0) maxDurationSec = 600;
+    maxDurationSec = (std::max)(1, (std::min)(maxDurationSec, 1800));
+
+    AudioStreamReader reader;
+    bool isNcm = false;
+    if (!OpenAudioStreamReader(path, reader, isNcm, errOut)) {
+        return false;
+    }
 
     ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 1, static_cast<ma_uint32>(targetSampleRate));
     ma_decoder decoder;
     ma_result res = ma_decoder_init(AudioStreamOnRead, AudioStreamOnSeek, &reader, &cfg, &decoder);
     if (res != MA_SUCCESS) {
-        CloseHandle(hFile);
+        CloseHandle(reader.hFile);
         errOut = isNcm
             ? "NCM 音频解码初始化失败 (code=" + std::to_string(static_cast<int>(res)) + ")"
             : "音频解码初始化失败 (code=" + std::to_string(static_cast<int>(res)) + ")";
@@ -521,11 +534,15 @@ inline bool DecodeAudioToMono(const std::wstring& path, int targetSampleRate,
     }
 
     ma_decoder_uninit(&decoder);
-    CloseHandle(hFile);
+    CloseHandle(reader.hFile);
 
     if (pcmOut.size() < static_cast<size_t>(targetSampleRate / 10)) {
         errOut = "解码结果过短或为空";
         return false;
+    }
+
+    for (float& s : pcmOut) {
+        if (!std::isfinite(s)) s = 0.0f;
     }
 
     // 轻量一阶高通滤波 (~110Hz) 削弱超低频底鼓轰鸣，不损伤人声基频（仅 SenseVoice 启用；NLA v3 与 LLM 原生音频需要原始全频段混音）
@@ -539,6 +556,136 @@ inline bool DecodeAudioToMono(const std::wstring& path, int targetSampleRate,
             prevY = y;
             pcmOut[i] = y;
         }
+    }
+    return true;
+}
+
+// 解码整首音频为 44.1kHz 或 48kHz 立体声交错 float32 PCM ([L0, R0, L1, R1, ...])
+// 若原生采样率 >= 46kHz 则解码为 48kHz，否则解码为 44.1kHz（与 NeriPlayer NVS 双采样率前端完全一致）
+inline bool DecodeAudioToStereo(const std::wstring& path, int& outSampleRate,
+                                std::vector<float>& stereoOut, std::string& errOut,
+                                int maxDurationSec = 1200) {
+    stereoOut.clear();
+    outSampleRate = 44100;
+    if (maxDurationSec <= 0) maxDurationSec = 1200;
+    maxDurationSec = (std::max)(1, (std::min)(maxDurationSec, 1800));
+
+    AudioStreamReader reader;
+    bool isNcm = false;
+    if (!OpenAudioStreamReader(path, reader, isNcm, errOut)) {
+        return false;
+    }
+
+    ma_decoder_config probeCfg = ma_decoder_config_init(ma_format_f32, 0, 0);
+    ma_decoder probe;
+    ma_result probeRes = ma_decoder_init(AudioStreamOnRead, AudioStreamOnSeek, &reader, &probeCfg, &probe);
+    if (probeRes != MA_SUCCESS) {
+        CloseHandle(reader.hFile);
+        errOut = isNcm
+            ? "NCM 音频探测初始化失败 (code=" + std::to_string(static_cast<int>(probeRes)) + ")"
+            : "音频探测初始化失败 (code=" + std::to_string(static_cast<int>(probeRes)) + ")";
+        return false;
+    }
+    ma_uint32 nativeSr = probe.outputSampleRate;
+    ma_decoder_uninit(&probe);
+    reader.pos = 0;
+
+    outSampleRate = (nativeSr >= 46000) ? 48000 : 44100;
+
+    ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 2, static_cast<ma_uint32>(outSampleRate));
+    ma_decoder decoder;
+    ma_result res = ma_decoder_init(AudioStreamOnRead, AudioStreamOnSeek, &reader, &cfg, &decoder);
+    if (res != MA_SUCCESS) {
+        CloseHandle(reader.hFile);
+        errOut = isNcm
+            ? "NCM 立体声解码初始化失败 (code=" + std::to_string(static_cast<int>(res)) + ")"
+            : "立体声音频解码初始化失败 (code=" + std::to_string(static_cast<int>(res)) + ")";
+        return false;
+    }
+
+    const size_t maxFrames = static_cast<size_t>(outSampleRate) * static_cast<size_t>(maxDurationSec);
+    stereoOut.reserve((std::min)(maxFrames, static_cast<size_t>(outSampleRate) * 240) * 2);
+    const size_t chunkFrames = static_cast<size_t>(outSampleRate) * 4;
+    std::vector<float> chunk(chunkFrames * 2);
+    size_t framesDecoded = 0;
+    while (framesDecoded < maxFrames) {
+        size_t want = (std::min)(chunkFrames, maxFrames - framesDecoded);
+        ma_uint64 framesRead = 0;
+        ma_result r = ma_decoder_read_pcm_frames(&decoder, chunk.data(), static_cast<ma_uint64>(want), &framesRead);
+        if (framesRead > 0) {
+            size_t take = (std::min)(static_cast<size_t>(framesRead), maxFrames - framesDecoded);
+            stereoOut.insert(stereoOut.end(), chunk.begin(), chunk.begin() + take * 2);
+            framesDecoded += take;
+        }
+        if (r != MA_SUCCESS || framesRead == 0) break;
+    }
+
+    ma_decoder_uninit(&decoder);
+    CloseHandle(reader.hFile);
+
+    if (framesDecoded < static_cast<size_t>(outSampleRate / 10)) {
+        stereoOut.clear();
+        errOut = "立体声解码结果过短或为空";
+        return false;
+    }
+
+    for (float& s : stereoOut) {
+        if (!std::isfinite(s)) s = 0.0f;
+    }
+    return true;
+}
+
+// 通过 miniaudio ma_resampler 将单声道 float32 PCM 重采样至目标采样率
+inline bool ResampleMono(const std::vector<float>& inMono, int inSampleRate, int outSampleRate,
+                         std::vector<float>& outMono, std::string& errOut) {
+    outMono.clear();
+    if (inMono.empty()) {
+        errOut = "重采样输入为空";
+        return false;
+    }
+    if (inSampleRate <= 0 || outSampleRate <= 0) {
+        errOut = "重采样采样率无效";
+        return false;
+    }
+    if (inSampleRate == outSampleRate) {
+        outMono = inMono;
+        return true;
+    }
+
+    ma_resampler_config cfg = ma_resampler_config_init(
+        ma_format_f32, 1,
+        static_cast<ma_uint32>(inSampleRate),
+        static_cast<ma_uint32>(outSampleRate),
+        ma_resample_algorithm_linear);
+    ma_resampler resampler;
+    ma_result r = ma_resampler_init(&cfg, nullptr, &resampler);
+    if (r != MA_SUCCESS) {
+        errOut = "ma_resampler_init 失败 (code=" + std::to_string(static_cast<int>(r)) + ")";
+        return false;
+    }
+
+    const size_t expectedOut = static_cast<size_t>(
+        (static_cast<uint64_t>(inMono.size()) * static_cast<uint64_t>(outSampleRate) + inSampleRate - 1) / inSampleRate);
+    outMono.reserve(expectedOut + 256);
+
+    const size_t kChunkOut = 65536;
+    std::vector<float> buf(kChunkOut);
+    size_t inOffset = 0;
+    while (inOffset < inMono.size()) {
+        ma_uint64 inCount = static_cast<ma_uint64>(inMono.size() - inOffset);
+        ma_uint64 outCount = static_cast<ma_uint64>(buf.size());
+        r = ma_resampler_process_pcm_frames(&resampler, inMono.data() + inOffset, &inCount, buf.data(), &outCount);
+        if (outCount > 0) {
+            outMono.insert(outMono.end(), buf.begin(), buf.begin() + static_cast<size_t>(outCount));
+        }
+        inOffset += static_cast<size_t>(inCount);
+        if (r != MA_SUCCESS || (inCount == 0 && outCount == 0)) break;
+    }
+
+    ma_resampler_uninit(&resampler, nullptr);
+    if (outMono.empty()) {
+        errOut = "重采样输出为空";
+        return false;
     }
     return true;
 }

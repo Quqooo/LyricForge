@@ -8,6 +8,7 @@
 #include "nla_engine.h"
 #include "downloader.h"
 #include "http_client.h"
+#include "local_asr/local_asr_engine.h"
 #include "local_asr/local_asr_interface.h"
 
 #include <algorithm>
@@ -63,7 +64,7 @@ std::string WideToUtf8(const std::wstring& s) {
     return out;
 }
 
-std::vector<LyricLineInput> ParseLinesArray(const JsonValue& root) {
+std::vector<LyricLineInput> ParseLinesArray(const JsonValue& root, bool unsynced = false) {
     std::vector<LyricLineInput> lines;
     const JsonValue* arr = root.Find("lines");
     if (!arr || !arr->IsArray()) return lines;
@@ -76,7 +77,7 @@ std::vector<LyricLineInput> ParseLinesArray(const JsonValue& root) {
         item.startMs = elem.GetInt("startMs", 0);
         item.endMs = elem.GetInt("endMs", 0);
         item.text = elem.GetString("text", "");
-        if (item.index >= 0 && !item.text.empty() && item.endMs > item.startMs) {
+        if (item.index >= 0 && !item.text.empty() && (unsynced || item.endMs > item.startMs)) {
             lines.push_back(std::move(item));
         }
     }
@@ -140,6 +141,10 @@ public:
         bool changed = (normType != modelType_) || (modelDir != modelDir_) || (numThreads != numThreads_);
         modelType_ = normType;
         modelDir_ = modelDir;
+        if (!modelDir.empty()) {
+            if (normType == "nla_v3") nlaDir_ = modelDir;
+            else alignSvDir_ = modelDir;
+        }
         numThreads_ = (std::max)(1, (std::min)(numThreads, 4));
         idleUnloadSec_ = (std::max)(30, idleUnloadSec);
         if (changed) needReloadModel_ = true;
@@ -189,6 +194,23 @@ public:
         cv_.notify_all();
     }
 
+    void UnloadSync() {
+        std::unique_lock<std::mutex> lk(mu_);
+        ++generation_;
+        hasJob_ = false;
+        job_ = TrackJob{};
+        pendingResults_.clear();
+        requestUnload_ = true;
+        cv_.notify_all();
+        if (running_) {
+            unloadCv_.wait(lk, [this]() { return !busy_ && !requestUnload_ && !unloading_; });
+        } else {
+            requestUnload_ = false;
+            model_.Unload();
+            nlaEngine_.Unload();
+        }
+    }
+
     std::string PollResultsJson() {
         std::lock_guard<std::mutex> lk(mu_);
         std::ostringstream oss;
@@ -218,12 +240,72 @@ public:
         return oss.str();
     }
 
-    std::string StatusJson(int httpActiveCount) {
+    static std::wstring ParentDir(const std::wstring& p) {
+        if (p.empty()) return L"";
+        std::wstring clean = p;
+        while (!clean.empty() && (clean.back() == L'\\' || clean.back() == L'/')) clean.pop_back();
+        size_t pos = clean.find_last_of(L"\\/");
+        return (pos == std::wstring::npos) ? L"" : clean.substr(0, pos);
+    }
+
+    std::string StatusJson(int httpActiveCount, const lyricforge::local_asr::LocalAsrEngine& localAsr) {
         auto dl = downloader_.GetProgress();
+
+        // 快速读取共享 NVS 状态（不阻塞推理线程）
+        bool nvsMReady = false, nvsPReady = false;
+        bool nvsMLoaded = false, nvsPLoaded = false;
+        std::wstring nvsDir = localAsr.GetNvsDir();
+        std::wstring vadPath = localAsr.GetVadPath();
+        std::wstring svDir = localAsr.GetSvDir();
+        std::wstring qwenDir = localAsr.GetQwenAsrDir();
+        std::wstring nlaDir;
+
         std::lock_guard<std::mutex> lk(mu_);
+        nlaDir = nlaDir_;
+        if (svDir.empty()) svDir = alignSvDir_;
+
+        // 从任意已配置路径推导 modelsRoot 兄弟目录，保证未单独配置 M3 路径时也能正确检查就绪状态
+        std::wstring modelsRoot;
+        if (!modelDir_.empty()) modelsRoot = ParentDir(modelDir_);
+        else if (!nvsDir.empty()) modelsRoot = ParentDir(nvsDir);
+        else if (!svDir.empty()) modelsRoot = ParentDir(svDir);
+        else if (!qwenDir.empty()) modelsRoot = ParentDir(qwenDir);
+        else if (!vadPath.empty()) modelsRoot = ParentDir(ParentDir(vadPath));
+
+        if (!modelsRoot.empty()) {
+            if (nlaDir.empty()) nlaDir = modelsRoot + L"\\nla-v3";
+            if (svDir.empty()) svDir = modelsRoot + L"\\sense-voice-small";
+            if (nvsDir.empty()) nvsDir = modelsRoot + L"\\nvs";
+            if (vadPath.empty()) vadPath = modelsRoot + L"\\silero-vad\\silero_vad.onnx";
+            if (qwenDir.empty()) qwenDir = modelsRoot + L"\\qwen3-asr-0.6b";
+        }
+
+        {
+            auto& shared = lyricforge::local_asr::GetSharedNvs();
+            std::unique_lock<std::mutex> nvsLk(shared.mu, std::try_to_lock);
+            if (nvsLk.owns_lock()) {
+                if (nvsDir.empty()) nvsDir = shared.configuredDir;
+                nvsMLoaded = shared.engine.IsLoaded("nvs-m-v1");
+                nvsPLoaded = shared.engine.IsLoaded("nvs-p-v5");
+            }
+        }
+        nvsMReady = lyricforge::local_asr::NvsEngine::IsModelFilePresent(nvsDir, "nvs-m-v1");
+        nvsPReady = lyricforge::local_asr::NvsEngine::IsModelFilePresent(nvsDir, "nvs-p-v5");
+
+        bool nlaReady = NlaEngine::IsFilesPresent(nlaDir);
+        bool nlaLoaded = nlaEngine_.IsLoaded();
+        bool svReady = IsModelFilesPresent(svDir);
+        bool svLoaded = model_.IsLoaded() || localAsr.IsSenseVoiceLoaded();
+        bool vadReady = !vadPath.empty() && (GetFileAttributesW(vadPath.c_str()) != INVALID_FILE_ATTRIBUTES);
+        bool vadLoaded = localAsr.IsVadLoaded();
+        bool qwenReady = lyricforge::local_asr::Qwen3AsrEngine::IsFilesPresent(qwenDir);
+        bool qwenLoaded = localAsr.IsQwen3Loaded();
+
         bool isNla = (modelType_ == "nla_v3");
-        bool ready = isNla ? NlaEngine::IsFilesPresent(modelDir_) : IsModelFilesPresent(modelDir_);
-        bool loaded = isNla ? nlaEngine_.IsLoaded() : model_.IsLoaded();
+        bool ready = isNla ? nlaReady : IsModelFilesPresent(modelDir_);
+        bool loaded = isNla ? nlaLoaded : model_.IsLoaded();
+        std::string activeTag = dl.active ? downloadTag_ : "";
+
         std::ostringstream oss;
         oss << "{\"modelType\":\"" << modelType_ << "\""
             << ",\"modelReady\":" << (ready ? "true" : "false")
@@ -234,10 +316,19 @@ public:
             << ",\"totalCount\":" << job_.lines.size()
             << ",\"lastError\":\"" << JsonEscape(lastError_) << "\""
             << ",\"httpActiveCount\":" << httpActiveCount
+            << ",\"models\":{"
+            << "\"nla_v3\":{\"ready\":" << (nlaReady ? "true" : "false") << ",\"loaded\":" << (nlaLoaded ? "true" : "false") << "},"
+            << "\"sense_voice\":{\"ready\":" << (svReady ? "true" : "false") << ",\"loaded\":" << (svLoaded ? "true" : "false") << "},"
+            << "\"nvs_m_v1\":{\"ready\":" << (nvsMReady ? "true" : "false") << ",\"loaded\":" << (nvsMLoaded ? "true" : "false") << "},"
+            << "\"nvs_p_v5\":{\"ready\":" << (nvsPReady ? "true" : "false") << ",\"loaded\":" << (nvsPLoaded ? "true" : "false") << "},"
+            << "\"silero_vad\":{\"ready\":" << (vadReady ? "true" : "false") << ",\"loaded\":" << (vadLoaded ? "true" : "false") << "},"
+            << "\"qwen3_asr\":{\"ready\":" << (qwenReady ? "true" : "false") << ",\"loaded\":" << (qwenLoaded ? "true" : "false") << "}"
+            << "}"
             << ",\"download\":{\"active\":" << (dl.active ? "true" : "false")
             << ",\"done\":" << (dl.done ? "true" : "false")
             << ",\"failed\":" << (dl.failed ? "true" : "false")
             << ",\"cancelled\":" << (dl.cancelled ? "true" : "false")
+            << ",\"tag\":\"" << JsonEscape(activeTag) << "\""
             << ",\"fileIndex\":" << dl.fileIndex
             << ",\"totalFiles\":" << dl.totalFiles
             << ",\"downloaded\":" << dl.downloadedBytes
@@ -247,8 +338,17 @@ public:
         return oss.str();
     }
 
-    bool StartDownload(std::vector<DownloadTaskItem> items) {
-        return downloader_.Start(std::move(items));
+    bool StartDownload(std::vector<DownloadTaskItem> items, const std::string& tag = "") {
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            downloadTag_ = tag;
+        }
+        bool ok = downloader_.Start(std::move(items));
+        if (!ok) {
+            std::lock_guard<std::mutex> lk(mu_);
+            downloadTag_.clear();
+        }
+        return ok;
     }
 
     void CancelDownload() {
@@ -259,13 +359,18 @@ private:
     std::wstring dllDir_;
     std::string modelType_ = "nla_v3";
     std::wstring modelDir_;
+    std::wstring nlaDir_;
+    std::wstring alignSvDir_;
+    std::string downloadTag_;
     int numThreads_ = 2;
     int idleUnloadSec_ = 300;
     bool needReloadModel_ = false;
     bool requestUnload_ = false;
+    bool unloading_ = false;
 
     std::mutex mu_;
     std::condition_variable cv_;
+    std::condition_variable unloadCv_;
     bool running_ = false;
     bool busy_ = false;
     bool hasJob_ = false;
@@ -319,6 +424,7 @@ private:
 
                 if (requestUnload_) {
                     requestUnload_ = false;
+                    unloading_ = true;
                     doUnload = true;
                 } else if (needReloadModel_) {
                     needReloadModel_ = false;
@@ -330,6 +436,7 @@ private:
                     auto idleSec = std::chrono::duration_cast<std::chrono::seconds>(
                         std::chrono::steady_clock::now() - lastWorkAt).count();
                     if ((model_.IsLoaded() || nlaEngine_.IsLoaded()) && idleSec >= idleUnloadSec_) {
+                        unloading_ = true;
                         doUnload = true;
                     } else {
                         continue;
@@ -351,6 +458,11 @@ private:
                 pcm.clear();
                 pcm.shrink_to_fit();
                 decodedGen = -1;
+                {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    unloading_ = false;
+                }
+                unloadCv_.notify_all();
                 continue;
             }
             if (doReload) {
@@ -372,6 +484,7 @@ private:
                         lastError_ = err;
                         hasJob_ = false;
                         busy_ = false;
+                        unloadCv_.notify_all();
                         continue;
                     }
                 }
@@ -384,6 +497,7 @@ private:
                         lastError_ = err;
                         hasJob_ = false;
                         busy_ = false;
+                        unloadCv_.notify_all();
                         continue;
                     }
                 }
@@ -408,6 +522,7 @@ private:
                         hasJob_ = false;
                     }
                     busy_ = false;
+                    unloadCv_.notify_all();
                     continue;
                 }
                 decodedGen = curGen;
@@ -435,6 +550,7 @@ private:
                 {
                     std::lock_guard<std::mutex> lk(mu_);
                     busy_ = false;
+                    unloadCv_.notify_all();
                 }
                 lastWorkAt = std::chrono::steady_clock::now();
                 continue;
@@ -445,7 +561,7 @@ private:
             bool isP0 = false;
             {
                 std::lock_guard<std::mutex> lk(mu_);
-                if (generation_ != curGen) { busy_ = false; continue; }
+                if (generation_ != curGen) { busy_ = false; unloadCv_.notify_all(); continue; }
                 curPlayhead = playheadIdx_;
 
                 for (const auto& l : curJob.lines) {
@@ -483,6 +599,7 @@ private:
             if (batch.empty()) {
                 std::lock_guard<std::mutex> lk(mu_);
                 busy_ = false;
+                unloadCv_.notify_all();
                 continue;
             }
 
@@ -527,6 +644,7 @@ private:
                     }
                 }
                 busy_ = false;
+                unloadCv_.notify_all();
             }
             lastWorkAt = std::chrono::steady_clock::now();
 
@@ -537,9 +655,11 @@ private:
 
 AlignEngine* g_engine = nullptr;
 lyricforge::AsyncHttpClient* g_httpClient = nullptr;
+lyricforge::local_asr::LocalAsrEngine* g_localAsr = nullptr;
 std::wstring g_dllDir;
 std::once_flag g_engineStartOnce;
 std::once_flag g_httpInitOnce;
+std::once_flag g_localAsrInitOnce;
 
 AlignEngine& GetEngine() {
     std::call_once(g_engineStartOnce, []() {
@@ -555,6 +675,14 @@ lyricforge::AsyncHttpClient& GetHttpClient() {
         g_httpClient = new lyricforge::AsyncHttpClient();
     });
     return *g_httpClient;
+}
+
+lyricforge::local_asr::LocalAsrEngine& GetLocalAsrEngine() {
+    std::call_once(g_localAsrInitOnce, []() {
+        g_localAsr = new lyricforge::local_asr::LocalAsrEngine();
+        g_localAsr->SetDllDir(g_dllDir);
+    });
+    return *g_localAsr;
 }
 
 char* ReturnStr(const std::string& s) {
@@ -629,6 +757,7 @@ std::string ArgStr(void** args, int idx) {
 // ── BetterNCM Native API 回调（lyricforge.* 命名空间）────────────────────────
 char* ApiConfigure(void** args) {
     auto& eng = GetEngine();
+    auto& localAsr = GetLocalAsrEngine();
     std::string json = ArgStr(args, 0);
     JsonValue root;
     if (!JsonParser::Parse(json, root) || !root.IsObject()) {
@@ -639,6 +768,70 @@ char* ApiConfigure(void** args) {
     int threads = root.GetInt("numThreads", 2);
     int idleSec = root.GetInt("idleUnloadSec", 300);
     eng.Configure(modelType, modelDir, threads, idleSec);
+
+    // 合并保留语义：仅在请求显式包含 M3 字段时更新，避免部分字段调用覆盖已有 M3 路径
+    std::wstring nvsDir, vadPath, svDir, qwenAsrDir;
+    std::string nvsModel;
+    float vadThreshold = 0.45f;
+    bool hasNvsDir = false, hasNvsModel = false, hasVadPath = false;
+    bool hasSvDir = false, hasQwenDir = false, hasVadThresh = false;
+
+    if (const JsonValue* v = root.Find("nvsDir")) {
+        if (v->IsString() && !v->strVal.empty()) {
+            nvsDir = Utf8ToWide(v->strVal);
+            hasNvsDir = true;
+        }
+    }
+    if (const JsonValue* v = root.Find("nvsModel")) {
+        if (v->IsString() && !v->strVal.empty()) {
+            nvsModel = lyricforge::local_asr::NormalizeNvsModelName(v->strVal);
+            hasNvsModel = true;
+        }
+    }
+    if (const JsonValue* v = root.Find("vadPath")) {
+        if (v->IsString() && !v->strVal.empty()) {
+            vadPath = Utf8ToWide(v->strVal);
+            hasVadPath = true;
+        }
+    }
+    if (const JsonValue* v = root.Find("svDir")) {
+        if (v->IsString() && !v->strVal.empty()) {
+            svDir = Utf8ToWide(v->strVal);
+            hasSvDir = true;
+        }
+    } else if (modelType == "sense_voice" && !modelDir.empty() && localAsr.GetSvDir().empty()) {
+        svDir = modelDir;
+        hasSvDir = true;
+    }
+    if (const JsonValue* v = root.Find("qwenAsrDir")) {
+        if (v->IsString() && !v->strVal.empty()) {
+            qwenAsrDir = Utf8ToWide(v->strVal);
+            hasQwenDir = true;
+        }
+    }
+    if (const JsonValue* v = root.Find("vadThreshold")) {
+        if (v->IsNumber()) {
+            vadThreshold = static_cast<float>(v->AsDouble(0.45));
+            hasVadThresh = true;
+        }
+    }
+
+    localAsr.ConfigureMerge(
+        hasNvsDir ? &nvsDir : nullptr,
+        hasNvsModel ? &nvsModel : nullptr,
+        hasVadPath ? &vadPath : nullptr,
+        hasSvDir ? &svDir : nullptr,
+        hasQwenDir ? &qwenAsrDir : nullptr,
+        hasVadThresh ? &vadThreshold : nullptr,
+        threads);
+
+    if (hasNvsDir || hasNvsModel) {
+        auto& shared = lyricforge::local_asr::GetSharedNvs();
+        std::lock_guard<std::mutex> nvsLk(shared.mu);
+        if (hasNvsDir) shared.configuredDir = nvsDir;
+        if (hasNvsModel) shared.configuredModel = nvsModel;
+    }
+
     return ReturnStr("{\"ok\":true}");
 }
 
@@ -654,7 +847,7 @@ char* ApiSubmit(void** args) {
     std::wstring cacheDir = Utf8ToWide(root.GetString("cacheDir", ""));
     int playhead = root.GetInt("playheadIdx", 0);
     bool unsynced = root.GetBool("unsynced", false);
-    auto lines = ParseLinesArray(root);
+    auto lines = ParseLinesArray(root, unsynced);
     int gen = eng.Submit(songId, audioPath, cacheDir, playhead, unsynced, std::move(lines));
     return ReturnStr("{\"ok\":true,\"generation\":" + std::to_string(gen) + "}");
 }
@@ -676,11 +869,17 @@ char* ApiCancel(void**) {
 }
 
 char* ApiStatus(void**) {
-    return ReturnStr(GetEngine().StatusJson(GetHttpClient().ActiveCount()));
+    return ReturnStr(GetEngine().StatusJson(GetHttpClient().ActiveCount(), GetLocalAsrEngine()));
 }
 
 char* ApiUnload(void**) {
-    GetEngine().RequestUnload();
+    GetEngine().UnloadSync();
+    GetLocalAsrEngine().UnloadSync();
+    {
+        auto& shared = lyricforge::local_asr::GetSharedNvs();
+        std::lock_guard<std::mutex> nvsLk(shared.mu);
+        shared.engine.Unload();
+    }
     return ReturnStr("{\"ok\":true}");
 }
 
@@ -696,7 +895,8 @@ char* ApiDownloadStart(void** args) {
     if (items.empty()) {
         return ReturnStr("{\"ok\":false,\"error\":\"下载文件列表为空\"}");
     }
-    bool ok = eng.StartDownload(std::move(items));
+    std::string tag = root.GetString("tag", "");
+    bool ok = eng.StartDownload(std::move(items), tag);
     return ReturnStr(ok ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"启动下载任务失败\"}");
 }
 
@@ -727,6 +927,21 @@ char* ApiHttpCancel(void** args) {
     return ReturnStr(GetHttpClient().Cancel(reqId));
 }
 
+char* ApiLocalAsrStart(void** args) {
+    std::string reqJson = ArgStr(args, 0);
+    return ReturnStr(GetLocalAsrEngine().StartJob(reqJson));
+}
+
+char* ApiLocalAsrPoll(void** args) {
+    int jobId = (args && args[0]) ? *static_cast<int*>(args[0]) : 0;
+    return ReturnStr(GetLocalAsrEngine().PollJob(jobId));
+}
+
+char* ApiLocalAsrCancel(void** args) {
+    int jobId = (args && args[0]) ? *static_cast<int*>(args[0]) : 0;
+    return ReturnStr(GetLocalAsrEngine().CancelJob(jobId));
+}
+
 }  // namespace
 
 extern "C" __declspec(dllexport) int BetterNCMPluginMain(BetterNCMNativePlugin::PluginAPI* api) {
@@ -750,6 +965,9 @@ extern "C" __declspec(dllexport) int BetterNCMPluginMain(BetterNCMNativePlugin::
     api->addNativeAPI(args1Str, 1, "lyricforge.http_start", ApiHttpStart);
     api->addNativeAPI(args1Int, 1, "lyricforge.http_poll", ApiHttpPoll);
     api->addNativeAPI(args1Int, 1, "lyricforge.http_cancel", ApiHttpCancel);
+    api->addNativeAPI(args1Str, 1, "lyricforge.local_asr_start", ApiLocalAsrStart);
+    api->addNativeAPI(args1Int, 1, "lyricforge.local_asr_poll", ApiLocalAsrPoll);
+    api->addNativeAPI(args1Int, 1, "lyricforge.local_asr_cancel", ApiLocalAsrCancel);
     return 0;
 }
 
@@ -770,6 +988,16 @@ BOOL APIENTRY DllMain(HMODULE hMod, DWORD reason, LPVOID lpvReserved) {
                 g_httpClient->StopAll();
                 delete g_httpClient;
                 g_httpClient = nullptr;
+            }
+            if (g_localAsr) {
+                g_localAsr->UnloadSync();
+                delete g_localAsr;
+                g_localAsr = nullptr;
+            }
+            {
+                auto& shared = lyricforge::local_asr::GetSharedNvs();
+                std::lock_guard<std::mutex> nvsLk(shared.mu);
+                shared.engine.Unload();
             }
             if (g_engine) {
                 g_engine->Stop();

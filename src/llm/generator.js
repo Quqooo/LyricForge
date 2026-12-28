@@ -1,8 +1,9 @@
-// 无模型白名单限制的原生音频歌词生成器
+// 无模型白名单限制的原生音频 / 本地离线 ASR 歌词生成器
 
 import { streamLlmRequest } from "./client.js";
 import { buildGenerateUserPrompt, buildSystemPrompt } from "./prompts.js";
 import { isEndpointReady } from "./translator.js";
+import { transcribeLocalLyrics, normalizeNvsModel } from "../local_asr/index.js";
 
 const LRC_TIMESTAMP_RE = /^\s*\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]/;
 const LRC_METADATA_TAG_RE = /^\s*\[(ti|ar|al|by|offset|re|ve):[^\]]*\]\s*$/i;
@@ -44,12 +45,39 @@ async function updateCacheBranchSafe(cache, songId, mutator) {
 }
 
 /**
+ * 统一映射生成阶段与原生错误码为可读中文提示
+ */
+function mapGeneratorErrorMessage(err) {
+  const code = err && err.errorCode ? String(err.errorCode) : "";
+  if (code === "NVS_MODEL_MISSING") {
+    return "NVS 人声分离模型文件缺失，请先在「生成」设置中下载对应 NVS 模型";
+  }
+  if (code === "VAD_MODEL_MISSING") {
+    return "Silero VAD 模型文件缺失，请先在「生成」设置中下载 Silero VAD 模型";
+  }
+  if (code === "ASR_MODEL_MISSING") {
+    return "本地 ASR 模型文件缺失，请先在「生成」设置中下载对应本地识别模型";
+  }
+  if (code === "NO_SPEECH_DETECTED") {
+    return "未检测到有效人声片段（可能为纯音乐）";
+  }
+  if (code === "AUDIO_NOT_FOUND") {
+    return "未找到当前歌曲的本地或缓存音频文件，无法执行音频听写";
+  }
+  const msg = err && err.message ? String(err.message) : "歌词生成失败";
+  if (err && err.audioUnsupported) {
+    return `当前模型不支持原生音频输入：${msg}`;
+  }
+  return msg;
+}
+
+/**
  * 剥离 Markdown 代码围栏并解析歌词行与时间戳状态
  * @param {string} rawText
  * @returns {{ lrcText: string, plainLines: string[], hasTimestamps: boolean }}
  */
 export function parseGeneratedLyricsOutput(rawText) {
-  let text = String(rawText || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+  const text = String(rawText || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
   if (!text) {
     return { lrcText: "", plainLines: [], hasTimestamps: false };
   }
@@ -95,7 +123,7 @@ export function parseGeneratedLyricsOutput(rawText) {
 }
 
 /**
- * 创建原生音频歌词生成器
+ * 创建歌词生成器（支持 cloud_audio 与 local_asr 双路线）
  * @param {object} deps
  */
 export function createGenerator({
@@ -105,6 +133,7 @@ export function createGenerator({
   nativeBridge,
   stateStore,
   transport,
+  localAsrTransport,
 }) {
   const activeControllers = new Map();
 
@@ -125,13 +154,32 @@ export function createGenerator({
     });
   }
 
+  function cancelAll() {
+    const entries = Array.from(activeControllers.entries());
+    activeControllers.clear();
+    for (let i = 0; i < entries.length; i++) {
+      const songKey = entries[i][0];
+      const ctrl = entries[i][1];
+      try {
+        ctrl.abort();
+      } catch {
+        // 忽略中断异常
+      }
+      notifyState(stateStore, {
+        songId: songKey,
+        generateState: "idle",
+      });
+    }
+  }
+
   /**
-   * 为指定歌曲执行云端原生音频歌词生成
+   * 为指定歌曲执行歌词生成（自动按 generate.route 路由至 cloud_audio 或 local_asr）
    * @param {object} params
    */
   async function generateTrack({ songId, force = false } = {}) {
     const cfg = typeof getConfig === "function" ? getConfig() : {};
     const gCfg = cfg.generate || {};
+    const route = gCfg.route === "local_asr" ? "local_asr" : "cloud_audio";
     const endpoint = gCfg.endpoint || {};
 
     const resolvedSongId = String(
@@ -142,7 +190,7 @@ export function createGenerator({
       return { ok: false, skipped: true, reason: "no_song_id" };
     }
 
-    if (!isEndpointReady(endpoint)) {
+    if (route === "cloud_audio" && !isEndpointReady(endpoint)) {
       const msg = "生成模型端点未配置完整（需要 Base URL、模型名及 API Key）";
       if (force) {
         notifyState(stateStore, {
@@ -162,7 +210,7 @@ export function createGenerator({
     notifyState(stateStore, {
       songId: resolvedSongId,
       generateState: "running",
-      hint: "正在准备音频并请求生成歌词...",
+      hint: route === "local_asr" ? "正在准备本地音频与离线识别模型..." : "正在准备音频并请求生成歌词...",
       error: "",
     });
 
@@ -172,23 +220,153 @@ export function createGenerator({
         resolvedAudio = await nativeBridge.resolveAudioSource(resolvedSongId);
       }
 
+      const pathsObj =
+        nativeBridge && typeof nativeBridge.getPaths === "function"
+          ? nativeBridge.getPaths() || {}
+          : {};
+
       let ncmCacheDir = "";
       if (nativeBridge && typeof nativeBridge.getNcmAudioCacheDir === "function") {
         ncmCacheDir = nativeBridge.getNcmAudioCacheDir() || "";
-      } else if (nativeBridge && typeof nativeBridge.getPaths === "function") {
-        const p = nativeBridge.getPaths();
-        ncmCacheDir = (p && p.ncmAudioCacheDir) || "";
+      } else {
+        ncmCacheDir = pathsObj.ncmAudioCacheDir || "";
       }
 
+      const audioPath = (resolvedAudio && resolvedAudio.audioPath) || "";
+      const modelsRoot = pathsObj.modelsRoot || "";
+      const nvsModel = normalizeNvsModel(gCfg.nvsModel);
+      const nvsDir = modelsRoot ? `${modelsRoot}\\nvs` : "";
+
+      if (route === "local_asr") {
+        if (!audioPath && !ncmCacheDir) {
+          const err = new Error("未找到当前歌曲的本地或缓存音频文件，无法执行音频听写");
+          err.errorCode = "AUDIO_NOT_FOUND";
+          throw err;
+        }
+
+        const asrModel = gCfg.localAsrModel === "qwen3_asr" ? "qwen3_asr" : "sense_voice";
+        const injectedLocalTransport =
+          localAsrTransport ||
+          (transport && typeof (transport.start || transport.localAsrStart) === "function"
+            ? transport
+            : undefined);
+
+        const asrRes = await transcribeLocalLyrics({
+          songId: resolvedSongId,
+          audioPath,
+          cacheDir: ncmCacheDir,
+          asrModel,
+          langHint: gCfg.localAsrLang || "auto",
+          useVocalSep: Boolean(gCfg.useVocalSep),
+          nvsModel,
+          vadThreshold: gCfg.vadThreshold !== undefined ? gCfg.vadThreshold : 0.45,
+          numThreads: (cfg.align && cfg.align.numThreads) || 2,
+          signal: controller.signal,
+          nativeBridge,
+          transport: injectedLocalTransport,
+          onProgress: (prog) => {
+            if (!prog || !prog.state) return;
+            if (prog.state === "decoding") {
+              notifyState(stateStore, {
+                songId: resolvedSongId,
+                generateState: "decoding",
+                hint: prog.stageLabel || "正在解码音频...",
+              });
+            } else if (prog.state === "separating") {
+              const fallbackHint =
+                prog.nvsTotal > 0
+                  ? `正在分离人声 (${prog.nvsDone}/${prog.nvsTotal})...`
+                  : "正在分离人声...";
+              notifyState(stateStore, {
+                songId: resolvedSongId,
+                generateState: "separating",
+                hint: prog.stageLabel || fallbackHint,
+              });
+            } else if (prog.state === "vad") {
+              notifyState(stateStore, {
+                songId: resolvedSongId,
+                generateState: "vad",
+                hint: prog.stageLabel || "正在检测人声片段 (Silero VAD)...",
+              });
+            } else if (prog.state === "transcribing") {
+              const fallbackHint =
+                prog.segTotal > 0
+                  ? `正在本地转写歌词 (${prog.segDone}/${prog.segTotal})...`
+                  : "正在本地转写歌词...";
+              notifyState(stateStore, {
+                songId: resolvedSongId,
+                generateState: "transcribing",
+                hint: prog.stageLabel || fallbackHint,
+              });
+            }
+          },
+        });
+
+        const plainLines = Array.isArray(asrRes && asrRes.plainLines) ? asrRes.plainLines : [];
+        if (plainLines.length === 0) {
+          const err = new Error("未检测到有效人声片段（可能为纯音乐）");
+          err.errorCode = "NO_SPEECH_DETECTED";
+          throw err;
+        }
+
+        const plainText = plainLines.join("\n");
+        const roughLrc = (asrRes && asrRes.roughLrc) || "";
+        const providerStr = `local:${asrModel}`;
+        const now = Date.now();
+
+        await updateCacheBranchSafe(cache, resolvedSongId, (doc) => {
+          const next = doc || { v: 2, songId: resolvedSongId };
+          next.generated = {
+            provider: providerStr,
+            mode: "local_asr",
+            lrc: plainText,
+            roughLrc,
+            plainLines,
+            hasTimestamps: false,
+            savedAt: now,
+          };
+          next.updatedAt = now;
+          return next;
+        });
+
+        // hasTimestamps = false 保证 window.currentLyrics.unsynced = true，驱动 NLA v3 无约束盲对齐
+        if (sink && typeof sink.applyGeneratedLyrics === "function") {
+          sink.applyGeneratedLyrics(resolvedSongId, plainText, plainLines, false);
+        }
+
+        notifyState(stateStore, {
+          songId: resolvedSongId,
+          generateState: "done",
+          hint: `本地识别完成（共 ${plainLines.length} 句）`,
+          error: "",
+        });
+
+        return {
+          ok: true,
+          songId: resolvedSongId,
+          mode: "local_asr",
+          lrc: plainText,
+          roughLrc,
+          plainLines,
+          hasTimestamps: false,
+          provider: providerStr,
+        };
+      }
+
+      // route === "cloud_audio"
       const audioSource = {
         songId: resolvedSongId,
-        audioPath: (resolvedAudio && resolvedAudio.audioPath) || "",
+        audioPath,
         cacheDir: ncmCacheDir,
         targetSampleRate: gCfg.audioSampleRate || 16000,
         bitrateKbps: gCfg.audioBitrateKbps || 40,
         maxDurationSec: 600,
         useVocalSep: Boolean(gCfg.useVocalSep),
+        nvsModel,
       };
+      if (nvsDir) {
+        audioSource.nvsDir = nvsDir;
+      }
 
       const songMeta = (nativeBridge && typeof nativeBridge.getPlayingSongMeta === "function")
         ? (nativeBridge.getPlayingSongMeta() || {})
@@ -209,14 +387,23 @@ export function createGenerator({
         nativeBridge,
         transport,
         onProgress: (prog) => {
-          if (prog && prog.state === "preparing_audio") {
+          if (!prog) return;
+          if (prog.state === "separating") {
             notifyState(stateStore, {
               songId: resolvedSongId,
+              generateState: "separating",
+              hint: "正在分离人声...",
+            });
+          } else if (prog.state === "preparing_audio") {
+            notifyState(stateStore, {
+              songId: resolvedSongId,
+              generateState: "preparing_audio",
               hint: "正在解码并压缩音频...",
             });
-          } else if (prog && prog.state === "streaming") {
+          } else if (prog.state === "streaming") {
             notifyState(stateStore, {
               songId: resolvedSongId,
+              generateState: "running",
               hint: "正在生成歌词...",
             });
           }
@@ -274,6 +461,7 @@ export function createGenerator({
       return {
         ok: true,
         songId: resolvedSongId,
+        mode: "cloud_audio",
         lrc: parsed.lrcText,
         plainLines: parsed.plainLines,
         hasTimestamps: parsed.hasTimestamps,
@@ -289,12 +477,7 @@ export function createGenerator({
         return { ok: false, cancelled: true, songId: resolvedSongId };
       }
 
-      let msg = err && err.message ? err.message : "歌词生成失败";
-      if (err && err.audioUnsupported) {
-        msg = `当前模型不支持原生音频输入：${msg}`;
-      } else if (err && err.errorCode === "AUDIO_NOT_FOUND") {
-        msg = "未找到当前歌曲的本地或缓存音频文件，无法执行音频听写";
-      }
+      const msg = mapGeneratorErrorMessage(err);
 
       notifyState(stateStore, {
         songId: resolvedSongId,
@@ -306,6 +489,7 @@ export function createGenerator({
       return {
         ok: false,
         songId: resolvedSongId,
+        errorCode: err && err.errorCode ? String(err.errorCode) : "",
         audioUnsupported: Boolean(err && err.audioUnsupported),
         error: msg,
       };
@@ -319,5 +503,6 @@ export function createGenerator({
   return {
     generateTrack,
     cancelSong,
+    cancelAll,
   };
 }

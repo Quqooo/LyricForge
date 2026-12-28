@@ -5,22 +5,33 @@ export const CONFIG_STORAGE_KEY = "lyricforge.config.v2";
 
 export const DEFAULT_CONFIG = {
   v: 2,
+  general: {
+    enabled: true, // 插件总开关：false 时停用自动流水线、fetch 注入与手动操作
+  },
   proxy: {
     mode: "system", // "system" | "none" | "custom"
     url: "",
   },
   generate: {
-    auto: false,              // 无歌词且非纯音乐时自动生成（默认关闭）
-    useVocalSep: false,       // [M3 预留] 生成前人声分离
+    auto: false,                  // 无歌词且非纯音乐时自动生成（默认关闭）
+    route: "cloud_audio",         // "cloud_audio" | "local_asr"
+    useVocalSep: false,           // 同时作用于 cloud_audio 与 local_asr 的可选 NVS 去伴奏前处理
+    nvsModel: "nvs-m-v1",         // "nvs-m-v1" | "nvs-p-v5"（兼容别名 "nvs-p-v1"）
+    nvsMirror: "github",          // "github" | "ghproxy"
+    localAsrModel: "sense_voice", // "sense_voice" | "qwen3_asr"
+    localAsrLang: "auto",         // "auto" | "zh" | "en" | "ja" | "yue" | "ko"
+    qwenAsrMirror: "hf_mirror",   // "hf_mirror" | "huggingface"
+    vadMirror: "ghproxy",         // "github" | "ghproxy"
+    vadThreshold: 0.45,           // [0.10, 0.90] Silero VAD 语音判定阈值
     audioSampleRate: 16000,
-    audioBitrateKbps: 40,     // 32 | 40 | 48
+    audioBitrateKbps: 40,         // 32 | 40 | 48
     endpoint: {
-      protocol: "gemini",     // "openai-chat" | "openai-responses" | "gemini" | "anthropic"
+      protocol: "gemini",         // "openai-chat" | "openai-responses" | "gemini" | "anthropic"
       baseUrl: "https://generativelanguage.googleapis.com",
       apiKey: "",
       model: "gemini-2.5-flash",
     },
-    prompt: "",               // 空字符串时由 prompts.js 提供默认可编辑模板
+    prompt: "",                   // 空字符串时由 prompts.js 提供默认可编辑模板
   },
   translate: {
     autoTranslate: true,      // 正向判定为外语且无官译时自动翻译
@@ -98,6 +109,9 @@ function normalizeConfig(cfg) {
   const merged = deepMerge(DEFAULT_CONFIG, cfg);
   merged.v = 2;
 
+  merged.general = isPlainObject(merged.general) ? merged.general : { enabled: true };
+  merged.general.enabled = merged.general.enabled !== false;
+
   if (!["system", "none", "custom"].includes(merged.proxy.mode)) {
     merged.proxy.mode = "system";
   }
@@ -107,6 +121,43 @@ function normalizeConfig(cfg) {
   if (!validProtocols.includes(merged.generate.endpoint.protocol)) {
     merged.generate.endpoint.protocol = DEFAULT_CONFIG.generate.endpoint.protocol;
   }
+  if (!["cloud_audio", "local_asr"].includes(merged.generate.route)) {
+    merged.generate.route = "cloud_audio";
+  }
+  const rawNvsModel = String(merged.generate.nvsModel || "").trim().toLowerCase();
+  if (
+    rawNvsModel === "nvs-p-v5" ||
+    rawNvsModel === "nvs_p_v5" ||
+    rawNvsModel === "nvs-p-v1" ||
+    rawNvsModel === "nvs_p_v1"
+  ) {
+    merged.generate.nvsModel = "nvs-p-v5";
+  } else {
+    merged.generate.nvsModel = "nvs-m-v1";
+  }
+  if (!["github", "ghproxy"].includes(merged.generate.nvsMirror)) {
+    merged.generate.nvsMirror = "github";
+  }
+  if (!["sense_voice", "qwen3_asr"].includes(merged.generate.localAsrModel)) {
+    merged.generate.localAsrModel = "sense_voice";
+  }
+  if (!["auto", "zh", "en", "ja", "yue", "ko"].includes(merged.generate.localAsrLang)) {
+    merged.generate.localAsrLang = "auto";
+  }
+  if (!["hf_mirror", "huggingface"].includes(merged.generate.qwenAsrMirror)) {
+    merged.generate.qwenAsrMirror = "hf_mirror";
+  }
+  if (!["github", "ghproxy"].includes(merged.generate.vadMirror)) {
+    merged.generate.vadMirror = "ghproxy";
+  }
+  const rawVadThresh = merged.generate.vadThreshold;
+  const numVadThresh =
+    rawVadThresh === "" || rawVadThresh === null || rawVadThresh === undefined
+      ? NaN
+      : Number(rawVadThresh);
+  merged.generate.vadThreshold = Number.isFinite(numVadThresh)
+    ? Math.min(0.9, Math.max(0.1, numVadThresh))
+    : 0.45;
   if (![32, 40, 48].includes(Number(merged.generate.audioBitrateKbps))) {
     merged.generate.audioBitrateKbps = 40;
   } else {

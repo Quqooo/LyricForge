@@ -71,17 +71,97 @@ function getProfileOrder(primaryId) {
   return ordered;
 }
 
+function isAlignedRecordComplete(rec) {
+  if (!rec || rec.partial || !rec.lines || typeof rec.lines !== "object") return false;
+  const lineKeys = Object.keys(rec.lines);
+  if (!lineKeys.length) return false;
+  const total = Number(rec.totalLines) || 0;
+  if (total > 0 && lineKeys.length < Math.ceil(total * 0.85)) return false;
+  return true;
+}
+
+function formatLrcTimestampMs(ms) {
+  const safe = Math.max(0, Math.round(Number(ms) || 0));
+  const min = String(Math.floor(safe / 60000)).padStart(2, "0");
+  const sec = String(Math.floor((safe % 60000) / 1000)).padStart(2, "0");
+  const milli = String(safe % 1000).padStart(3, "0");
+  return `[${min}:${sec}.${milli}]`;
+}
+
+function synthesizeSyncedLrcFromAligned(generated, nlaRec, parser) {
+  if (!isAlignedRecordComplete(nlaRec)) return "";
+  const plainLines =
+    Array.isArray(generated?.plainLines) && generated.plainLines.length > 0
+      ? generated.plainLines
+      : parser?.parsePlainLines
+      ? parser.parsePlainLines(generated?.lrc || "")
+      : [];
+
+  if (plainLines.length > 0) {
+    const times = new Array(plainLines.length).fill(-1);
+    for (let i = 0; i < plainLines.length; i++) {
+      const ws = nlaRec.lines[String(i)];
+      if (Array.isArray(ws) && ws.length > 0) {
+        const rawT = Number(ws[0]?.t ?? ws[0]?.time);
+        if (Number.isFinite(rawT)) {
+          times[i] = Math.max(0, Math.round(rawT));
+        }
+      }
+    }
+    const firstValid = times.findIndex((t) => t >= 0);
+    if (firstValid < 0) return "";
+    for (let i = 0; i < firstValid; i++) times[i] = 0;
+    for (let i = firstValid + 1; i < times.length; i++) {
+      if (times[i] >= 0) continue;
+      let next = i + 1;
+      while (next < times.length && times[next] < 0) next++;
+      const prevT = times[i - 1];
+      if (next < times.length) {
+        times[i] = Math.round(prevT + (times[next] - prevT) / (next - (i - 1)));
+      } else {
+        times[i] = prevT + 2000;
+      }
+    }
+    let prevT = 0;
+    for (let i = 0; i < times.length; i++) {
+      if (times[i] < prevT) times[i] = prevT;
+      prevT = times[i];
+    }
+    const out = [];
+    for (let i = 0; i < plainLines.length; i++) {
+      const text = String(plainLines[i] || "").trim();
+      if (!text) continue;
+      out.push(`${formatLrcTimestampMs(times[i])}${text}`);
+    }
+    return out.join("\n");
+  }
+
+  const keys = Object.keys(nlaRec.lines)
+    .map(Number)
+    .filter((n) => Number.isFinite(n) && n >= 0)
+    .sort((a, b) => a - b);
+  const out = [];
+  let prevT = 0;
+  for (let i = 0; i < keys.length; i++) {
+    const ws = nlaRec.lines[String(keys[i])];
+    if (!Array.isArray(ws) || !ws.length) continue;
+    const text = ws.map((w) => String(w?.w ?? w?.word ?? "")).join("").trim();
+    if (!text) continue;
+    const rawT = Number(ws[0]?.t ?? ws[0]?.time ?? prevT);
+    const t = Math.max(prevT, Math.round(Number.isFinite(rawT) ? rawT : prevT));
+    prevT = t;
+    out.push(`${formatLrcTimestampMs(t)}${text}`);
+  }
+  return out.join("\n");
+}
+
 function findMatchingAlignedYrc(lrcText, cacheDoc, activeProfileId, parser) {
   const aligned = cacheDoc?.aligned;
   if (aligned && typeof aligned === "object") {
     const order = getProfileOrder(activeProfileId);
     for (let i = 0; i < order.length; i++) {
       const rec = aligned[order[i]];
-      if (!rec || rec.partial || !rec.lines || typeof rec.lines !== "object") continue;
-      const lineKeys = Object.keys(rec.lines);
-      if (!lineKeys.length) continue;
-      const total = Number(rec.totalLines) || 0;
-      if (total > 0 && lineKeys.length < Math.ceil(total * 0.85)) continue;
+      if (!isAlignedRecordComplete(rec)) continue;
       const yrc = parser.synthesizeYrcFromLrc(lrcText, rec);
       if (yrc) return yrc;
     }
@@ -117,6 +197,11 @@ export function installFetchInterceptor(options = {}) {
   installed = true;
 
   window.fetch = async function patchedLyricForgeFetch(input, init) {
+    const cfg = deps.getConfig?.() || {};
+    if (cfg?.general?.enabled === false) {
+      return rawFetch(input, init);
+    }
+
     const res = await rawFetch(input, init);
     if (!res || !res.ok) return res;
 
@@ -146,18 +231,33 @@ export function installFetchInterceptor(options = {}) {
       const cacheDoc = deps.cache?.readSongCache?.(songId);
       if (!cacheDoc || typeof cacheDoc !== "object") return res;
 
-      const cfg = deps.getConfig?.() || {};
       const isCloudShape =
         typeof data.lrc === "string" || /\/api\/cloud\/lyric\/get/i.test(reqUrl);
       const patched = Object.assign({}, data);
       let changed = false;
 
       // 1. 注入 generated 原词（仅当官方无有效歌词且存在 generated.lrc 时）
+      // 若 generated 尚未写回时间戳但已有完整 aligned.nla_v3，则即时合成同步 LRC，实现 0ms 回放全量注入
       if ((noOfficialLyrics || isPureMusic) && cacheDoc.generated?.lrc) {
+        let genLrc = cacheDoc.generated.lrc;
+        const genEntries = parser.parseLrcEntries(genLrc);
+        if (
+          (cacheDoc.generated.hasTimestamps === false || genEntries.length === 0) &&
+          isAlignedRecordComplete(cacheDoc.aligned?.nla_v3)
+        ) {
+          const syncedGenLrc = synthesizeSyncedLrcFromAligned(
+            cacheDoc.generated,
+            cacheDoc.aligned.nla_v3,
+            parser
+          );
+          if (syncedGenLrc) {
+            genLrc = syncedGenLrc;
+          }
+        }
         if (isCloudShape) {
-          patched.lrc = cacheDoc.generated.lrc;
+          patched.lrc = genLrc;
         } else {
-          patched.lrc = { version: 1, lyric: cacheDoc.generated.lrc };
+          patched.lrc = { version: 1, lyric: genLrc };
         }
         delete patched.nolyric;
         delete patched.uncollected;

@@ -6,6 +6,10 @@ const ACTIVE_TASK_STRINGS = {
   running: true,
   streaming: true,
   preparing_audio: true,
+  decoding: true,
+  separating: true,
+  vad: true,
+  transcribing: true,
   connecting: true,
   busy: true,
   pending: true,
@@ -30,13 +34,19 @@ function getTaskLabel(key, val) {
     romanize: "音译注音",
   };
   const label = names[key] || key;
-  if (val && typeof val === "object" && val.status === "preparing_audio") {
-    return `${label}（音频编码中）`;
+  const status = typeof val === "string" ? val : val && typeof val === "object" ? val.status : "";
+  if (status === "preparing_audio") return `${label}（音频编码中）`;
+  if (status === "decoding") return `${label}（解码音频中）`;
+  if (status === "separating") return `${label}（人声分离中）`;
+  if (status === "vad") return `${label}（VAD 切句中）`;
+  if (status === "transcribing") return `${label}（本地识别中）`;
+  if (val && typeof val === "object" && val.stageLabel) {
+    return `${label}（${val.stageLabel}）`;
   }
   return `${label}中…`;
 }
 
-export function createTopbar({ publicApi = null, getPublicApi = null } = {}) {
+export function createTopbar({ publicApi = null, getPublicApi = null, getConfig = null } = {}) {
   const el = document.createElement("div");
   el.className = "lf-topbar";
 
@@ -170,9 +180,19 @@ export function createTopbar({ publicApi = null, getPublicApi = null } = {}) {
   el.appendChild(statusEl);
   el.appendChild(actionsEl);
 
+  function isPluginDisabled(st) {
+    if (st && st.enabled === false) return true;
+    try {
+      const cfg = typeof getConfig === "function" ? getConfig() : null;
+      if (cfg && cfg.general && cfg.general.enabled === false) return true;
+    } catch {}
+    return false;
+  }
+
   function refresh() {
     const api = ensureSubscribed();
     const st = api?.getCurrentState?.() || null;
+    const disabledByMaster = isPluginDisabled(st);
     const hasSong = Boolean(st && st.songId);
 
     if (!hasSong) {
@@ -190,8 +210,13 @@ export function createTopbar({ publicApi = null, getPublicApi = null } = {}) {
       btnRomanize.disabled = true;
       btnRealign.disabled = true;
       btnCancel.disabled = true;
-      statusEl.className = "lf-topbar-status" + (transientError ? " is-error" : "");
-      statusEl.textContent = transientError || (api ? "等待歌曲加载…" : "插件初始化中…");
+      if (disabledByMaster) {
+        statusEl.className = "lf-topbar-status";
+        statusEl.textContent = "插件已在通用设置中停用";
+      } else {
+        statusEl.className = "lf-topbar-status" + (transientError ? " is-error" : "");
+        statusEl.textContent = transientError || (api ? "等待歌曲加载…" : "插件初始化中…");
+      }
       return;
     }
 
@@ -220,11 +245,19 @@ export function createTopbar({ publicApi = null, getPublicApi = null } = {}) {
 
     const anyRunning = activeLabels.length > 0;
     const hasActions = Boolean(api && api.actions);
-    btnGenerate.disabled = !hasActions;
-    btnTranslate.disabled = !hasActions || !st.hasLyrics;
-    btnRomanize.disabled = !hasActions || !st.hasLyrics;
-    btnRealign.disabled = !hasActions || !st.hasLyrics;
+    btnGenerate.disabled = disabledByMaster || !hasActions;
+    btnTranslate.disabled = disabledByMaster || !hasActions || !st.hasLyrics;
+    btnRomanize.disabled = disabledByMaster || !hasActions || !st.hasLyrics;
+    btnRealign.disabled = disabledByMaster || !hasActions || !st.hasLyrics;
     btnCancel.disabled = !hasActions || !anyRunning;
+
+    if (disabledByMaster) {
+      statusEl.className = "lf-topbar-status";
+      statusEl.textContent = anyRunning
+        ? `插件已在通用设置中停用 · 正在收尾：${activeLabels.join("、")}`
+        : "插件已在通用设置中停用";
+      return;
+    }
 
     const errText = transientError || st.error || "";
     const parts = [];

@@ -152,6 +152,21 @@ export function createButton(text, onClick, { variant = "", small = false, disab
 /**
  * MSP 自定义毛玻璃下拉菜单（规避 CEF 91 原生 <select> 弹出位置偏移）
  */
+const selectCloseHandlers = new Set();
+let boundSelectDoc = null;
+
+function ensureSelectDocClickHandler() {
+  if (typeof document === "undefined" || typeof document.addEventListener !== "function") return;
+  if (boundSelectDoc === document) return;
+  boundSelectDoc = document;
+  document.addEventListener("click", function (e) {
+    const handlers = Array.from(selectCloseHandlers);
+    for (let i = 0; i < handlers.length; i++) {
+      handlers[i](e);
+    }
+  });
+}
+
 export function createGlassSelect(initialOptions, initialValue, onChange, { width = "" } = {}) {
   const selWrap = document.createElement("div");
   selWrap.className = "lf-select";
@@ -229,6 +244,7 @@ export function createGlassSelect(initialOptions, initialValue, onChange, { widt
 
   trigger.addEventListener("click", function (e) {
     e.stopPropagation();
+    if (trigger.disabled) return;
     const willOpen = !selWrap.classList.contains("open");
     const openMenus = document.querySelectorAll(".lf-settings .lf-select.open");
     for (let i = 0; i < openMenus.length; i++) {
@@ -242,16 +258,20 @@ export function createGlassSelect(initialOptions, initialValue, onChange, { widt
     }
   });
 
+  let everConnected = Boolean(selWrap.isConnected);
   function onDocClick(e) {
-    if (!selWrap.isConnected) {
-      document.removeEventListener("click", onDocClick);
+    if (selWrap.isConnected) {
+      everConnected = true;
+    } else if (everConnected) {
+      selectCloseHandlers.delete(onDocClick);
       return;
     }
     if (!selWrap.contains(e.target)) {
       selWrap.classList.remove("open");
     }
   }
-  document.addEventListener("click", onDocClick);
+  ensureSelectDocClickHandler();
+  selectCloseHandlers.add(onDocClick);
 
   render();
   return {
@@ -265,6 +285,11 @@ export function createGlassSelect(initialOptions, initialValue, onChange, { widt
       options = Array.isArray(newOptions) ? newOptions.slice() : [];
       if (newValue !== undefined) selectedVal = String(newValue);
       render();
+    },
+    setDisabled(d) {
+      trigger.disabled = Boolean(d);
+      selWrap.classList.toggle("is-disabled", Boolean(d));
+      if (d) selWrap.classList.remove("open");
     },
   };
 }

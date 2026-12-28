@@ -1,12 +1,14 @@
-// Tab 1：「生成」设置页（方案 A 独立端点、自动生成开关、M3 占位开关、MP3 码率与提示词）
+// Tab 1：「生成」设置页（路线切换、NVS 前处理、云端音频 LLM / 本地轻量 ASR 配置、模型按需下载与状态管理）
 
 import { DEFAULT_PROMPTS, FORMAT_CONSTRAINTS } from "../llm/prompts.js";
 import {
   createBadge,
+  createButton,
   createCard,
   createEndpointForm,
   createGlassSelect,
   createPromptEditor,
+  createRange,
   createRow,
   createSwitch,
 } from "./components.js";
@@ -17,23 +19,236 @@ const BITRATE_OPTIONS = [
   { value: "48", label: "48 kbps（更高音质 · 单声道 16 kHz）" },
 ];
 
-export function createGenerateTab({ getConfig, updateConfig, saveConfig }) {
+const NVS_MODEL_OPTIONS = [
+  { value: "nvs-m-v1", label: "NVS-M v1（标准档 · ~25.4 MB）" },
+  { value: "nvs-p-v5", label: "NVS-P v5（极致档 · SDR 10.90 dB · ~200.6 MB）" },
+];
+
+const LOCAL_ASR_MODEL_OPTIONS = [
+  { value: "sense_voice", label: "SenseVoice-small INT8（与对齐共享 · ~228 MB）" },
+  { value: "qwen3_asr", label: "Qwen3-ASR-0.6B INT8（多语 LLM-ASR · ~987 MB）" },
+];
+
+const LOCAL_ASR_LANG_OPTIONS = [
+  { value: "auto", label: "auto · 自动识别语种" },
+  { value: "zh", label: "zh · 中文（普通话）" },
+  { value: "yue", label: "yue · 粤语" },
+  { value: "en", label: "en · 英语" },
+  { value: "ja", label: "ja · 日语" },
+  { value: "ko", label: "ko · 韩语" },
+];
+
+const FALLBACK_PROFILES = {
+  nvs_m_v1: {
+    id: "nvs_m_v1",
+    title: "NVS-M v1（标准档 · ~25.4 MB）",
+    desc: "NeriPlayer STFT 复数掩码人声分离（26,636,672 B，~25.4 MB）",
+    subdir: "nvs",
+    defaultMirror: "github",
+    mirrors: {
+      github: { label: "GitHub 官方" },
+      ghproxy: { label: "GH-Proxy 国内镜像" },
+    },
+  },
+  nvs_p_v5: {
+    id: "nvs_p_v5",
+    title: "NVS-P v5（极致档 · SDR 10.90 dB · ~200.6 MB）",
+    desc: "NeriPlayer 高精度 F16 GGUF 人声分离（210,359,392 B，~200.6 MB）",
+    subdir: "nvs",
+    defaultMirror: "github",
+    mirrors: {
+      github: { label: "GitHub 官方" },
+      ghproxy: { label: "GH-Proxy 国内镜像" },
+    },
+  },
+  silero_vad: {
+    id: "silero_vad",
+    title: "Silero VAD v5（语音端点检测 · ~2.2 MB）",
+    desc: "切除纯前奏/间奏并切分人声句段，抑制本地 ASR 幻觉（~2.2 MB）",
+    subdir: "silero-vad",
+    defaultMirror: "ghproxy",
+    mirrors: {
+      github: { label: "GitHub 官方" },
+      ghproxy: { label: "GH-Proxy 国内镜像（推荐）" },
+    },
+  },
+  sense_voice: {
+    id: "sense_voice",
+    title: "SenseVoice-small INT8（通用多语 · ~228 MB）",
+    desc: "与「对齐」分页共享模型目录（sense-voice-small），支持中/粤/英/日/韩",
+    subdir: "sense-voice-small",
+    defaultMirror: "hf_mirror",
+    mirrors: {
+      hf_mirror: { label: "HF-Mirror 国内镜像（推荐）" },
+      huggingface: { label: "HuggingFace 官方" },
+    },
+  },
+  qwen3_asr: {
+    id: "qwen3_asr",
+    title: "Qwen3-ASR-0.6B INT8（多语 LLM-ASR · ~987 MB）",
+    desc: "16 kHz 多语高精度离线识别（conv_frontend + encoder + decoder + BPE）",
+    subdir: "qwen3-asr-0.6b",
+    defaultMirror: "hf_mirror",
+    mirrors: {
+      hf_mirror: { label: "HF-Mirror 国内镜像（推荐）" },
+      huggingface: { label: "HuggingFace 官方" },
+    },
+  },
+};
+
+function normalizeNvsModel(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  if (s === "nvs-p-v5" || s === "nvs_p_v5" || s === "nvs-p-v1" || s === "nvs_p_v1") {
+    return "nvs-p-v5";
+  }
+  return "nvs-m-v1";
+}
+
+function nvsModelToProfileId(nvsModel) {
+  return normalizeNvsModel(nvsModel) === "nvs-p-v5" ? "nvs_p_v5" : "nvs_m_v1";
+}
+
+function formatMB(bytes) {
+  return `${((Number(bytes) || 0) / 1048576).toFixed(1)} MB`;
+}
+
+export function createGenerateTab({
+  getConfig,
+  updateConfig,
+  saveConfig,
+  models,
+  nativeBridge,
+  events,
+} = {}) {
   const el = document.createElement("div");
   el.className = "lf-tab-panel";
 
-  function savePatch(genPatch) {
-    const cur = getConfig() || {};
-    updateConfig({
-      generate: Object.assign({}, cur.generate || {}, genPatch),
-    });
-    saveConfig();
+  function emitConfigChanged(next) {
+    if (events && typeof events.emit === "function") {
+      events.emit("config-changed", next);
+    }
   }
 
-  const cfg = getConfig() || {};
-  const gen = cfg.generate || {};
+  function savePatch(genPatch) {
+    const cur = (typeof getConfig === "function" ? getConfig() : null) || {};
+    const next =
+      updateConfig?.({
+        generate: Object.assign({}, cur.generate || {}, genPatch),
+      }) ||
+      Object.assign({}, cur, { generate: Object.assign({}, cur.generate || {}, genPatch) });
+    saveConfig?.();
+    emitConfigChanged(next);
+    return next;
+  }
 
-  // ── 卡片 1：触发策略与音频编码 ─────────────────────────────────────────────
-  const cardTrigger = createCard("歌词生成策略与音频编码");
+  function saveAlignMirrorPatch(svMirror) {
+    const cur = (typeof getConfig === "function" ? getConfig() : null) || {};
+    const next =
+      updateConfig?.({
+        align: Object.assign({}, cur.align || {}, { svMirror }),
+      }) ||
+      Object.assign({}, cur, { align: Object.assign({}, cur.align || {}, { svMirror }) });
+    saveConfig?.();
+    emitConfigChanged(next);
+    return next;
+  }
+
+  function resolveProfileMeta(profileId) {
+    const fromModels =
+      (typeof models?.getProfileById === "function" && models.getProfileById(profileId)) ||
+      models?.MODEL_PROFILES?.[profileId] ||
+      null;
+    const fb = FALLBACK_PROFILES[profileId] || FALLBACK_PROFILES.nvs_m_v1;
+    if (!fromModels) return fb;
+    return Object.assign({}, fb, fromModels, {
+      mirrors:
+        fromModels.mirrors && Object.keys(fromModels.mirrors).length > 0
+          ? fromModels.mirrors
+          : fb.mirrors,
+    });
+  }
+
+  function resolveModelDir(profileId) {
+    if (typeof models?.getModelDirForProfile === "function") {
+      const d = models.getModelDirForProfile(profileId);
+      if (d) return d;
+    }
+    const meta = resolveProfileMeta(profileId);
+    return meta?.subdir ? `.\\LyricForge\\models\\${meta.subdir}` : "";
+  }
+
+  function resolveMirrorKey(profileId, cfgObj) {
+    if (typeof models?.getMirrorKeyForProfile === "function") {
+      const k = models.getMirrorKeyForProfile(profileId, cfgObj);
+      if (k) return k;
+    }
+    const meta = resolveProfileMeta(profileId);
+    const genCfg = cfgObj?.generate || {};
+    let key = "";
+    if (profileId === "nvs_m_v1" || profileId === "nvs_p_v5") key = genCfg.nvsMirror;
+    else if (profileId === "silero_vad") key = genCfg.vadMirror;
+    else if (profileId === "sense_voice") key = cfgObj?.align?.svMirror;
+    else if (profileId === "qwen3_asr") key = genCfg.qwenAsrMirror;
+    return meta.mirrors && meta.mirrors[key] ? key : meta.defaultMirror;
+  }
+
+  function getMirrorOptions(profileId) {
+    const meta = resolveProfileMeta(profileId);
+    const mirrors = meta.mirrors || {};
+    return Object.keys(mirrors).map((k) => ({
+      value: k,
+      label: mirrors[k]?.label || k,
+    }));
+  }
+
+  const cfg = (typeof getConfig === "function" ? getConfig() : null) || {};
+  const gen = cfg.generate || {};
+  const initRoute = gen.route === "local_asr" ? "local_asr" : "cloud_audio";
+  const initNvsModel = normalizeNvsModel(gen.nvsModel);
+  const initLocalAsrModel = gen.localAsrModel === "qwen3_asr" ? "qwen3_asr" : "sense_voice";
+
+  // ── 卡片 1：生成路线与前处理策略 ───────────────────────────────────────────
+  const cardStrategy = createCard("歌词生成路线与前处理策略");
+
+  const segGroup = document.createElement("div");
+  segGroup.className = "lf-seg-group";
+
+  const btnRouteCloud = document.createElement("button");
+  btnRouteCloud.type = "button";
+  btnRouteCloud.className = "lf-seg-btn" + (initRoute === "cloud_audio" ? " active" : "");
+  btnRouteCloud.textContent = "云端原生音频 LLM";
+
+  const btnRouteLocal = document.createElement("button");
+  btnRouteLocal.type = "button";
+  btnRouteLocal.className = "lf-seg-btn" + (initRoute === "local_asr" ? " active" : "");
+  btnRouteLocal.textContent = "本地轻量离线 ASR";
+
+  segGroup.appendChild(btnRouteCloud);
+  segGroup.appendChild(btnRouteLocal);
+
+  function applyRouteVisibility(route) {
+    const isLocal = route === "local_asr";
+    btnRouteCloud.classList.toggle("active", !isLocal);
+    btnRouteLocal.classList.toggle("active", isLocal);
+    cardCloud.el.classList.toggle("is-hidden", isLocal);
+    cardPrompt.el.classList.toggle("is-hidden", isLocal);
+    cardLocalAsr.el.classList.toggle("is-hidden", !isLocal);
+  }
+
+  btnRouteCloud.addEventListener("click", () => {
+    savePatch({ route: "cloud_audio" });
+    applyRouteVisibility("cloud_audio");
+  });
+  btnRouteLocal.addEventListener("click", () => {
+    savePatch({ route: "local_asr" });
+    applyRouteVisibility("local_asr");
+  });
+
+  const rowRoute = createRow(
+    "歌词生成路线",
+    "「云端原生音频 LLM」由大模型直听音频听写；「本地轻量离线 ASR」全程离线切句转写并自动衔接 NLA v3 盲对齐",
+    segGroup
+  );
 
   const swAuto = createSwitch(Boolean(gen.auto), (checked) => {
     savePatch({ auto: checked });
@@ -44,14 +259,47 @@ export function createGenerateTab({ getConfig, updateConfig, saveConfig }) {
     swAuto.el
   );
 
-  const badgeM3 = createBadge("二期预留 · 暂未启用", "muted");
-  const swVocalSep = createSwitch(false, null, { disabled: true });
+  const badgeNvs = createBadge(
+    gen.useVocalSep ? "NVS 已启用" : "双路线可用",
+    gen.useVocalSep ? "ok" : "muted"
+  );
+  const swVocalSep = createSwitch(Boolean(gen.useVocalSep), (checked) => {
+    savePatch({ useVocalSep: checked });
+    badgeNvs.set(checked ? "NVS 已启用" : "双路线可用", checked ? "ok" : "muted");
+  });
   const rowVocalSep = createRow(
     "生成前使用 NVS 分离人声",
-    "M3 阶段将接入 NeriPlayer NVS 本地人声分离 + Silero VAD + 本地 ASR，当前版本仅保留接口占位",
+    "同时作用于云端音频 LLM（编码前去伴奏）与本地 ASR（VAD/转写前去伴奏），开启后需在下方下载对应 NVS 模型",
     swVocalSep.el,
-    { badgeEl: badgeM3.el }
+    { badgeEl: badgeNvs.el }
   );
+
+  const nvsModelSelect = createGlassSelect(
+    NVS_MODEL_OPTIONS,
+    initNvsModel,
+    (val) => {
+      const normalized = normalizeNvsModel(val);
+      const nextCfg = savePatch({ nvsModel: normalized });
+      nativeBridge?.syncNativeConfig?.(nextCfg);
+      slotNvs.setProfile(nvsModelToProfileId(normalized));
+      refreshStatus();
+    },
+    { width: "260px" }
+  );
+  const rowNvsModel = createRow(
+    "NVS 人声分离档位",
+    "标准档 nvs-m-v1（~25.4 MB，速度快）或极致档 nvs-p-v5（~200.6 MB，SDR 10.90 dB）；兼容别名 nvs-p-v1",
+    nvsModelSelect.el
+  );
+
+  cardStrategy.el.appendChild(rowRoute.el);
+  cardStrategy.el.appendChild(rowAuto.el);
+  cardStrategy.el.appendChild(rowVocalSep.el);
+  cardStrategy.el.appendChild(rowNvsModel.el);
+  el.appendChild(cardStrategy.el);
+
+  // ── 卡片 2A：云端原生音频 LLM 端点与 MP3 编码 ──────────────────────────────
+  const cardCloud = createCard("云端原生音频端点与编码（方案 A）");
 
   const bitrateSelect = createGlassSelect(
     BITRATE_OPTIONS,
@@ -63,17 +311,10 @@ export function createGenerateTab({ getConfig, updateConfig, saveConfig }) {
   );
   const rowBitrate = createRow(
     "MP3 压缩档位",
-    "Native 侧将本地/缓存音频解码为 16 kHz 单声道并静态编码为 MP3，直接注入请求体 {{AUDIO_BASE64}}",
+    "Native 侧解码为 16 kHz 单声道并静态编码为 MP3，注入请求体 {{AUDIO_BASE64}}（开启 NVS 时先分离人声）",
     bitrateSelect.el
   );
 
-  cardTrigger.el.appendChild(rowAuto.el);
-  cardTrigger.el.appendChild(rowVocalSep.el);
-  cardTrigger.el.appendChild(rowBitrate.el);
-  el.appendChild(cardTrigger.el);
-
-  // ── 卡片 2：生成模型独立端点（方案 A） ────────────────────────────────────
-  const cardEndpoint = createCard("生成模型端点（方案 A · 独立配置）");
   const endpointForm = createEndpointForm({
     endpoint: gen.endpoint,
     onChange: (nextEp) => {
@@ -83,14 +324,15 @@ export function createGenerateTab({ getConfig, updateConfig, saveConfig }) {
   const endpointNote = document.createElement("div");
   endpointNote.className = "lf-note";
   endpointNote.textContent =
-    "不做模型白名单限制，直接发送原生音频请求；若接口拒绝音频输入将明确提示不支持。生成完成后将自动串联 NLA v3 无时间轴盲对齐与翻译/音译流水线。";
+    "不做模型白名单限制，直接发送原生音频请求；若接口拒绝音频输入将明确提示不支持。生成完成后自动串联 NLA v3 无时间轴盲对齐与翻译/音译流水线。";
 
-  cardEndpoint.el.appendChild(endpointForm.el);
-  cardEndpoint.el.appendChild(endpointNote);
-  el.appendChild(cardEndpoint.el);
+  cardCloud.el.appendChild(rowBitrate.el);
+  cardCloud.el.appendChild(endpointForm.el);
+  cardCloud.el.appendChild(endpointNote);
+  el.appendChild(cardCloud.el);
 
-  // ── 卡片 3：生成提示词 ─────────────────────────────────────────────────────
-  const cardPrompt = createCard("生成提示词");
+  // ── 卡片 2A-Prompt：云端生成提示词 ─────────────────────────────────────────
+  const cardPrompt = createCard("云端生成提示词");
   const promptEditor = createPromptEditor({
     label: "自定义歌词生成提示词",
     desc: "可自由调整听写语言偏好、分句风格与时间戳要求；底部格式约束不可编辑",
@@ -109,9 +351,370 @@ export function createGenerateTab({ getConfig, updateConfig, saveConfig }) {
   cardPrompt.el.appendChild(rowPrompt.el);
   el.appendChild(cardPrompt.el);
 
+  // ── 卡片 2B：本地轻量离线 ASR 配置 ─────────────────────────────────────────
+  const cardLocalAsr = createCard("本地轻量离线 ASR 与 Silero VAD 参数");
+
+  const localAsrModelSelect = createGlassSelect(
+    LOCAL_ASR_MODEL_OPTIONS,
+    initLocalAsrModel,
+    (val) => {
+      const modelVal = val === "qwen3_asr" ? "qwen3_asr" : "sense_voice";
+      savePatch({ localAsrModel: modelVal });
+      slotLocalAsr.setProfile(modelVal);
+      refreshStatus();
+    },
+    { width: "260px" }
+  );
+  const rowLocalAsrModel = createRow(
+    "本地 ASR 识别模型",
+    "SenseVoice-small 与对齐共享模型（~228 MB）；Qwen3-ASR-0.6B 为拆分子模型 LLM-ASR（~987 MB）",
+    localAsrModelSelect.el
+  );
+
+  const localAsrLangSelect = createGlassSelect(
+    LOCAL_ASR_LANG_OPTIONS,
+    gen.localAsrLang || "auto",
+    (val) => {
+      savePatch({ localAsrLang: val });
+    },
+    { width: "260px" }
+  );
+  const rowLocalAsrLang = createRow(
+    "识别语言提示",
+    "auto 自动识别语种，或显式指定 zh / yue / en / ja / ko 提升特定语种准确率",
+    localAsrLangSelect.el
+  );
+
+  const initThreshold = Number.isFinite(Number(gen.vadThreshold))
+    ? Math.min(0.9, Math.max(0.1, Number(gen.vadThreshold)))
+    : 0.45;
+  const vadThresholdRange = createRange(
+    0.1,
+    0.9,
+    0.05,
+    initThreshold,
+    (v) => v.toFixed(2),
+    (val) => {
+      const clamped = Math.min(0.9, Math.max(0.1, Number(val) || 0.45));
+      const nextCfg = savePatch({ vadThreshold: clamped });
+      nativeBridge?.syncNativeConfig?.(nextCfg);
+    }
+  );
+  const rowVadThreshold = createRow(
+    "Silero VAD 人声判定阈值",
+    "过滤纯前奏/间奏避免 ASR 幻觉，默认 0.45（越低越敏感，越高越严格）",
+    vadThresholdRange.el
+  );
+
+  const localAsrNote = document.createElement("div");
+  localAsrNote.className = "lf-note";
+  localAsrNote.textContent =
+    "闭环流水线：44.1/48 kHz 立体声解码 →（可选 NVS 人声分离）→ 16 kHz 单声道 + Silero VAD 切句 → 本地 ASR 转写纯文本 → NLA v3 无时间轴盲对齐（20 ms 逐字）→（可选流式翻译/音译）→ v2 分片缓存。";
+
+  cardLocalAsr.el.appendChild(rowLocalAsrModel.el);
+  cardLocalAsr.el.appendChild(rowLocalAsrLang.el);
+  cardLocalAsr.el.appendChild(rowVadThreshold.el);
+  cardLocalAsr.el.appendChild(localAsrNote);
+  el.appendChild(cardLocalAsr.el);
+
+  // ── 卡片 3：生成与前处理模型按需下载与状态管理（NVS 对双路线保持可见） ──────
+  const cardModels = createCard("生成与前处理模型按需下载与状态管理");
+
+  function createModelSlot({ slotTitle, initialProfileId, onMirrorChange }) {
+    let profileId = initialProfileId;
+    let actionHint = "";
+
+    const wrap = document.createElement("div");
+    wrap.className = "lf-model-slot";
+
+    const head = document.createElement("div");
+    head.className = "lf-model-slot-head";
+
+    const info = document.createElement("div");
+    info.className = "lf-label";
+    const strong = document.createElement("strong");
+    const small = document.createElement("small");
+    info.appendChild(strong);
+    info.appendChild(small);
+
+    const badge = createBadge("检测中...", "muted");
+    head.appendChild(info);
+    head.appendChild(badge.el);
+
+    const controls = document.createElement("div");
+    controls.className = "lf-model-slot-controls";
+
+    const mirrorSelect = createGlassSelect(
+      getMirrorOptions(profileId),
+      resolveMirrorKey(profileId, getConfig?.()),
+      (val) => {
+        if (typeof onMirrorChange === "function") {
+          onMirrorChange(profileId, val);
+        }
+      },
+      { width: "220px" }
+    );
+
+    const actions = document.createElement("div");
+    actions.className = "lf-actions";
+
+    const btnDownload = createButton(
+      "下载模型",
+      () => {
+        actionHint = "";
+        if (!nativeBridge?.checkNativeAvailable?.()) {
+          actionHint = "原生模块尚未加载，请先重启网易云加载 lyricforge_native.dll。";
+          refreshStatus();
+          return;
+        }
+        const latestCfg = getConfig?.() || {};
+        nativeBridge?.syncNativeConfig?.(latestCfg);
+        let ok = false;
+        if (typeof models?.startProfileDownload === "function") {
+          ok = models.startProfileDownload(profileId, latestCfg);
+        } else if (nativeBridge?.nativeCallJson) {
+          const res = nativeBridge.nativeCallJson("lyricforge.download_start", [
+            JSON.stringify({ tag: profileId, files: [] }),
+          ]);
+          ok = Boolean(res && res.ok);
+        }
+        if (!ok) {
+          actionHint = "启动下载失败（可能已有另一模型正在下载中），请稍后重试。";
+        }
+        refreshStatus();
+      },
+      { variant: "primary", small: true }
+    );
+
+    const btnCancel = createButton(
+      "取消",
+      () => {
+        nativeBridge?.nativeCall?.("lyricforge.download_cancel");
+        refreshStatus();
+      },
+      { small: true }
+    );
+    btnCancel.style.display = "none";
+
+    const btnUnload = createButton(
+      "卸载内存",
+      () => {
+        nativeBridge?.nativeCall?.("lyricforge.unload");
+        setTimeout(refreshStatus, 180);
+      },
+      { small: true }
+    );
+
+    const btnDelete = createButton(
+      "删除模型",
+      () => {
+        const latestCfg = getConfig?.() || {};
+        if (typeof models?.deleteProfileFiles === "function") {
+          models.deleteProfileFiles(profileId, latestCfg);
+        } else {
+          nativeBridge?.nativeCall?.("lyricforge.unload");
+        }
+        setTimeout(refreshStatus, 180);
+      },
+      { variant: "danger", small: true }
+    );
+
+    actions.appendChild(btnDownload);
+    actions.appendChild(btnCancel);
+    actions.appendChild(btnUnload);
+    actions.appendChild(btnDelete);
+
+    controls.appendChild(mirrorSelect.el);
+    controls.appendChild(actions);
+
+    const dirLine = document.createElement("div");
+    dirLine.className = "lf-status-line";
+
+    const progressWrap = document.createElement("div");
+    progressWrap.className = "lf-progress-wrap";
+    const progressBar = document.createElement("div");
+    progressBar.className = "lf-progress-bar";
+    const progressFill = document.createElement("div");
+    progressFill.className = "lf-progress-fill";
+    progressBar.appendChild(progressFill);
+    const progressText = document.createElement("div");
+    progressText.className = "lf-progress-text";
+    progressWrap.appendChild(progressBar);
+    progressWrap.appendChild(progressText);
+
+    const statusLine = document.createElement("div");
+    statusLine.className = "lf-status-line";
+
+    wrap.appendChild(head);
+    wrap.appendChild(controls);
+    wrap.appendChild(dirLine);
+    wrap.appendChild(progressWrap);
+    wrap.appendChild(statusLine);
+
+    function syncProfileMetadata() {
+      const meta = resolveProfileMeta(profileId);
+      strong.textContent = `${slotTitle} · ${meta.title || profileId}`;
+      small.textContent = meta.desc || "";
+      dirLine.textContent = `存储目录：${resolveModelDir(profileId)}`;
+      mirrorSelect.setOptions(
+        getMirrorOptions(profileId),
+        resolveMirrorKey(profileId, getConfig?.())
+      );
+    }
+
+    function setProfile(nextProfileId) {
+      if (nextProfileId && nextProfileId !== profileId) {
+        profileId = nextProfileId;
+        actionHint = "";
+      }
+      syncProfileMetadata();
+    }
+
+    function updateStatus(nativeOk, st) {
+      if (!nativeOk) {
+        badge.set("需重启加载原生 DLL", "warn");
+        btnDownload.disabled = true;
+        btnUnload.disabled = true;
+        btnDelete.disabled = true;
+        btnCancel.style.display = "none";
+        progressWrap.classList.remove("show");
+        statusLine.textContent = actionHint || "原生模块未加载，请重启网易云客户端生效。";
+        return;
+      }
+
+      const dl = (st && st.download) || {};
+      const dlTag = String(dl.tag || "");
+      const isThisDownloading = Boolean(dl.active && dlTag === profileId);
+      const isOtherDownloading = Boolean(dl.active && !isThisDownloading);
+
+      const modelInfo = st && st.models && st.models[profileId];
+      let ready = false;
+      let loaded = false;
+      if (modelInfo) {
+        ready = Boolean(modelInfo.ready);
+        loaded = Boolean(modelInfo.loaded);
+      } else if (profileId === "sense_voice" && st && st.modelType === "sense_voice") {
+        ready = Boolean(st.modelReady);
+        loaded = Boolean(st.modelLoaded);
+      }
+
+      if (isThisDownloading) {
+        badge.set("下载中", "");
+        btnDownload.style.display = "none";
+        btnCancel.style.display = "";
+        btnDelete.disabled = true;
+        btnUnload.disabled = true;
+        progressWrap.classList.add("show");
+        const pct = dl.total > 0 ? Math.min(100, Math.round((dl.downloaded * 100) / dl.total)) : 0;
+        progressFill.style.width = `${pct}%`;
+        const idx = Number(dl.fileIndex) || 0;
+        const tot = Number(dl.totalFiles) || 1;
+        progressText.textContent = `正在下载 (${idx + 1}/${tot}) ${dl.currentFile || ""}：${formatMB(
+          dl.downloaded
+        )}${dl.total > 0 ? ` / ${formatMB(dl.total)} (${pct}%)` : ""}`;
+      } else {
+        btnDownload.style.display = "";
+        btnCancel.style.display = "none";
+        progressWrap.classList.remove("show");
+        if (ready) {
+          badge.set(loaded ? "已就绪 · 已加载" : "已就绪", "ok");
+          btnDownload.textContent = "重新下载";
+          btnDownload.disabled = isOtherDownloading;
+          btnDelete.disabled = isOtherDownloading;
+          btnUnload.disabled = !loaded;
+        } else {
+          badge.set("未下载", "warn");
+          btnDownload.textContent = "下载模型";
+          btnDownload.disabled = isOtherDownloading;
+          btnDelete.disabled = true;
+          btnUnload.disabled = true;
+        }
+      }
+
+      const parts = [];
+      if (actionHint) parts.push(actionHint);
+      if (isOtherDownloading) {
+        parts.push(
+          dlTag
+            ? `另一模型（${dlTag}）正在下载中，已禁用并行下载`
+            : "已有模型下载任务进行中，请等待完成"
+        );
+      }
+      if (dl.failed && dl.error && dlTag === profileId) {
+        parts.push(`下载失败：${dl.error}`);
+      } else if (dl.done && !dl.active && dlTag === profileId) {
+        parts.push("模型下载完成，可立即使用。");
+      }
+      statusLine.textContent = parts.join(" · ");
+    }
+
+    syncProfileMetadata();
+
+    return {
+      el: wrap,
+      setProfile,
+      updateStatus,
+    };
+  }
+
+  const slotNvs = createModelSlot({
+    slotTitle: "1. 人声分离（NVS · 云端与本地双路线通用）",
+    initialProfileId: nvsModelToProfileId(initNvsModel),
+    onMirrorChange: (_pid, val) => {
+      savePatch({ nvsMirror: val });
+    },
+  });
+
+  const slotVad = createModelSlot({
+    slotTitle: "2. 语音端点检测（Silero VAD）",
+    initialProfileId: "silero_vad",
+    onMirrorChange: (_pid, val) => {
+      savePatch({ vadMirror: val });
+    },
+  });
+
+  const slotLocalAsr = createModelSlot({
+    slotTitle: "3. 本地离线 ASR",
+    initialProfileId: initLocalAsrModel,
+    onMirrorChange: (pid, val) => {
+      if (pid === "sense_voice") {
+        saveAlignMirrorPatch(val);
+      } else {
+        savePatch({ qwenAsrMirror: val });
+      }
+    },
+  });
+
+  cardModels.el.appendChild(slotNvs.el);
+  cardModels.el.appendChild(slotVad.el);
+  cardModels.el.appendChild(slotLocalAsr.el);
+  el.appendChild(cardModels.el);
+
+  applyRouteVisibility(initRoute);
+
+  function refreshStatus() {
+    const nativeOk = Boolean(nativeBridge?.checkNativeAvailable?.());
+    const st = nativeOk ? nativeBridge?.nativeCallJson?.("lyricforge.status") : null;
+    slotNvs.updateStatus(nativeOk, st);
+    slotVad.updateStatus(nativeOk, st);
+    slotLocalAsr.updateStatus(nativeOk, st);
+  }
+
   function refresh() {
-    const latest = (getConfig() || {}).generate || {};
+    const latest = ((typeof getConfig === "function" ? getConfig() : null) || {}).generate || {};
+    const route = latest.route === "local_asr" ? "local_asr" : "cloud_audio";
+    const nvsModel = normalizeNvsModel(latest.nvsModel);
+    const localAsrModel = latest.localAsrModel === "qwen3_asr" ? "qwen3_asr" : "sense_voice";
+
+    applyRouteVisibility(route);
     swAuto.setChecked(Boolean(latest.auto));
+    swVocalSep.setChecked(Boolean(latest.useVocalSep));
+    badgeNvs.set(
+      latest.useVocalSep ? "NVS 已启用" : "双路线可用",
+      latest.useVocalSep ? "ok" : "muted"
+    );
+    nvsModelSelect.setValue(nvsModel);
+
     bitrateSelect.setValue(String(latest.audioBitrateKbps || 40));
     endpointForm.update(latest.endpoint);
     promptEditor.setContent({
@@ -119,10 +722,24 @@ export function createGenerateTab({ getConfig, updateConfig, saveConfig }) {
       defaultText: DEFAULT_PROMPTS.generate,
       readonlyConstraint: FORMAT_CONSTRAINTS.generate,
     });
+
+    localAsrModelSelect.setValue(localAsrModel);
+    localAsrLangSelect.setValue(latest.localAsrLang || "auto");
+    vadThresholdRange.setValue(
+      Number.isFinite(Number(latest.vadThreshold)) ? Number(latest.vadThreshold) : 0.45
+    );
+
+    slotNvs.setProfile(nvsModelToProfileId(nvsModel));
+    slotVad.setProfile("silero_vad");
+    slotLocalAsr.setProfile(localAsrModel);
+    refreshStatus();
   }
+
+  refreshStatus();
 
   return {
     el,
     refresh,
+    refreshStatus,
   };
 }

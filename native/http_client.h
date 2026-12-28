@@ -4,6 +4,7 @@
 #include <winhttp.h>
 
 #include "audio_decoder.h"
+#include "local_asr/nvs_engine.h"
 #include "mini_json.h"
 #include "mp3_encoder.h"
 
@@ -161,6 +162,8 @@ struct HttpAudioSourceSpec {
     int bitrateKbps = 40;
     int maxDurationSec = 600;
     bool useVocalSep = false;
+    std::string nvsModel;
+    std::wstring nvsDir;
 };
 
 struct HttpRequestSpec {
@@ -413,6 +416,8 @@ public:
                 if (maxDur <= 0) maxDur = 600;
                 spec.audioSource.maxDurationSec = (std::max)(1, (std::min)(maxDur, 1800));
                 spec.audioSource.useVocalSep = audioObj->GetBool("useVocalSep", false);
+                spec.audioSource.nvsModel = audioObj->GetString("nvsModel", "");
+                spec.audioSource.nvsDir = Utf8ToWideHttp(audioObj->GetString("nvsDir", ""));
             }
         }
 
@@ -690,14 +695,73 @@ private:
 
             std::vector<float> pcm;
             std::string decodeErr;
-            if (!aligner::DecodeAudioToMono(audioFile,
-                                            spec.audioSource.targetSampleRate,
-                                            pcm,
-                                            decodeErr,
-                                            /*applyHpf=*/false,
-                                            spec.audioSource.maxDurationSec)) {
-                SetError(req, "AUDIO_DECODE_FAILED", decodeErr.empty() ? "音频解码失败" : decodeErr);
-                return;
+            if (spec.audioSource.useVocalSep) {
+                std::wstring nvsDir = spec.audioSource.nvsDir;
+                std::string nvsModel = spec.audioSource.nvsModel;
+                {
+                    auto& shared = local_asr::GetSharedNvs();
+                    std::lock_guard<std::mutex> nvsLk(shared.mu);
+                    if (nvsDir.empty()) nvsDir = shared.configuredDir;
+                    if (nvsModel.empty()) nvsModel = shared.configuredModel;
+                }
+                nvsModel = local_asr::NormalizeNvsModelName(nvsModel);
+
+                if (!local_asr::NvsEngine::IsModelFilePresent(nvsDir, nvsModel)) {
+                    SetError(req, "NVS_MODEL_MISSING",
+                             "人声分离模型未下载或缺失 (" + nvsModel + ")");
+                    return;
+                }
+
+                int stereoSr = 44100;
+                std::vector<float> stereoPcm;
+                if (!aligner::DecodeAudioToStereo(audioFile,
+                                                  stereoSr,
+                                                  stereoPcm,
+                                                  decodeErr,
+                                                  spec.audioSource.maxDurationSec)) {
+                    SetError(req, "AUDIO_DECODE_FAILED", decodeErr.empty() ? "音频立体声解码失败" : decodeErr);
+                    return;
+                }
+
+                if (req->cancelled.load()) { SetCancelled(req); return; }
+
+                std::string nvsErr;
+                bool sepOk = false;
+                {
+                    auto& shared = local_asr::GetSharedNvs();
+                    std::lock_guard<std::mutex> nvsLk(shared.mu);
+                    if (req->cancelled.load()) { SetCancelled(req); return; }
+                    if (!shared.engine.Load(nvsDir, nvsModel, nvsErr)) {
+                        SetError(req, "NVS_MODEL_MISSING", nvsErr.empty() ? "加载 NVS 模型失败" : nvsErr);
+                        return;
+                    }
+                    sepOk = shared.engine.SeparateStereoToMono(
+                        stereoPcm,
+                        stereoSr,
+                        spec.audioSource.targetSampleRate,
+                        pcm,
+                        req->cancelled,
+                        nullptr,
+                        nvsErr);
+                }
+                stereoPcm.clear();
+                stereoPcm.shrink_to_fit();
+
+                if (req->cancelled.load()) { SetCancelled(req); return; }
+                if (!sepOk) {
+                    SetError(req, "NVS_SEPARATION_FAILED", nvsErr.empty() ? "NVS 人声分离失败" : nvsErr);
+                    return;
+                }
+            } else {
+                if (!aligner::DecodeAudioToMono(audioFile,
+                                                spec.audioSource.targetSampleRate,
+                                                pcm,
+                                                decodeErr,
+                                                /*applyHpf=*/false,
+                                                spec.audioSource.maxDurationSec)) {
+                    SetError(req, "AUDIO_DECODE_FAILED", decodeErr.empty() ? "音频解码失败" : decodeErr);
+                    return;
+                }
             }
 
             if (req->cancelled.load()) { SetCancelled(req); return; }

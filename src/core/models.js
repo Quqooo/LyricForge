@@ -52,14 +52,237 @@ export const MODEL_PROFILES = {
     ],
     deleteFiles: ["model.int8.onnx", "model.onnx", "tokens.txt"],
   },
+  nvs_m_v1: {
+    id: "nvs_m_v1",
+    label: "NVS-M v1（标准档 · ~25.4 MB）",
+    title: "人声分离模型（NVS-M v1 · 标准档）",
+    desc: "NeriPlayer STFT 复数掩码人声分离（26,636,672 B，~25.4 MB）",
+    subdir: "nvs",
+    defaultMirror: "github",
+    mirrors: {
+      github: {
+        label: "GitHub 官方",
+        baseUrl: "https://github.com/cwuom/NeriPlayer/releases/download/vocal-separation-v4",
+      },
+      ghproxy: {
+        label: "GH-Proxy 国内镜像",
+        baseUrl: "https://gh-proxy.org/https://github.com/cwuom/NeriPlayer/releases/download/vocal-separation-v4",
+      },
+    },
+    files: (baseUrl, dir) => [
+      {
+        label: "nvs-m-v1.pte (标准档人声分离, ~25.4 MB)",
+        url: `${baseUrl}/nvs-m-v1.pte`,
+        destPath: `${dir}\\nvs-m-v1.pte`,
+      },
+    ],
+    deleteFiles: ["nvs-m-v1.pte"],
+  },
+  nvs_p_v5: {
+    id: "nvs_p_v5",
+    label: "NVS-P v5（极致档 · SDR 10.90 dB · ~200.6 MB）",
+    title: "人声分离模型（NVS-P v5 · 极致档）",
+    desc: "NeriPlayer 高精度 F16 GGUF 人声分离（210,359,392 B，~200.6 MB）",
+    subdir: "nvs",
+    defaultMirror: "github",
+    mirrors: {
+      github: {
+        label: "GitHub 官方",
+        baseUrl: "https://github.com/cwuom/NeriPlayer/releases/download/vocal-separation-v4",
+      },
+      ghproxy: {
+        label: "GH-Proxy 国内镜像",
+        baseUrl: "https://gh-proxy.org/https://github.com/cwuom/NeriPlayer/releases/download/vocal-separation-v4",
+      },
+    },
+    files: (baseUrl, dir) => [
+      {
+        label: "nvs-p-v5-f16.gguf (极致档人声分离, ~200.6 MB)",
+        url: `${baseUrl}/nvs-p-v5-f16.gguf`,
+        destPath: `${dir}\\nvs-p-v5-f16.gguf`,
+      },
+    ],
+    deleteFiles: ["nvs-p-v5-f16.gguf"],
+  },
+  silero_vad: {
+    id: "silero_vad",
+    label: "Silero VAD v5（语音端点检测 · ~2.2 MB）",
+    title: "语音活动检测模型（Silero VAD v5）",
+    desc: "切除纯前奏/间奏并切分人声句段（2,313,101 B，~2.2 MB）",
+    subdir: "silero-vad",
+    defaultMirror: "ghproxy",
+    mirrors: {
+      github: {
+        label: "GitHub 官方",
+        baseUrl: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models",
+      },
+      ghproxy: {
+        label: "GH-Proxy 国内镜像（推荐）",
+        baseUrl: "https://gh-proxy.org/https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models",
+      },
+    },
+    files: (baseUrl, dir) => [
+      {
+        label: "silero_vad.onnx (Silero VAD v5, ~2.2 MB)",
+        url: `${baseUrl}/silero_vad_v5.onnx`,
+        destPath: `${dir}\\silero_vad.onnx`,
+      },
+    ],
+    deleteFiles: ["silero_vad.onnx"],
+  },
+  qwen3_asr: {
+    id: "qwen3_asr",
+    label: "Qwen3-ASR-0.6B INT8（多语 LLM-ASR · ~987 MB）",
+    title: "本地离线 ASR 模型（Qwen3-ASR-0.6B INT8）",
+    desc: "16 kHz 多语高精度离线识别（conv_frontend + encoder + decoder + BPE tokenizer，约 987 MB）",
+    subdir: "qwen3-asr-0.6b",
+    defaultMirror: "hf_mirror",
+    mirrors: {
+      hf_mirror: {
+        label: "HF-Mirror 国内镜像（推荐）",
+        baseUrl: "https://hf-mirror.com/csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/resolve/main",
+      },
+      huggingface: {
+        label: "HuggingFace 官方",
+        baseUrl: "https://huggingface.co/csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/resolve/main",
+      },
+    },
+    files: (baseUrl, dir) => [
+      {
+        label: "conv_frontend.onnx (前端卷积, ~44.1 MB)",
+        url: `${baseUrl}/conv_frontend.onnx`,
+        destPath: `${dir}\\conv_frontend.onnx`,
+      },
+      {
+        label: "encoder.int8.onnx (音频编码器, ~182.5 MB)",
+        url: `${baseUrl}/encoder.int8.onnx`,
+        destPath: `${dir}\\encoder.int8.onnx`,
+      },
+      {
+        label: "decoder.int8.onnx (自回归解码器, ~755.9 MB)",
+        url: `${baseUrl}/decoder.int8.onnx`,
+        destPath: `${dir}\\decoder.int8.onnx`,
+      },
+      {
+        label: "tokenizer/vocab.json (BPE 词表, ~2.78 MB)",
+        url: `${baseUrl}/tokenizer/vocab.json`,
+        destPath: `${dir}\\tokenizer\\vocab.json`,
+      },
+      {
+        label: "tokenizer/merges.txt (BPE 合并规则, ~1.67 MB)",
+        url: `${baseUrl}/tokenizer/merges.txt`,
+        destPath: `${dir}\\tokenizer\\merges.txt`,
+      },
+      {
+        label: "tokenizer/tokenizer_config.json (分词配置, ~12.5 KB)",
+        url: `${baseUrl}/tokenizer/tokenizer_config.json`,
+        destPath: `${dir}\\tokenizer\\tokenizer_config.json`,
+      },
+    ],
+    deleteFiles: [
+      "conv_frontend.onnx",
+      "encoder.int8.onnx",
+      "decoder.int8.onnx",
+      "tokenizer\\vocab.json",
+      "tokenizer\\merges.txt",
+      "tokenizer\\tokenizer_config.json",
+    ],
+  },
 };
 
-// M3 二期本地人声分离与本地 ASR 目录预留
+// M3 本地人声分离与本地 ASR 目录映射
 export const M3_RESERVED_MODEL_SUBDIRS = {
   nvs: "nvs",
   sileroVad: "silero-vad",
   qwen3Asr: "qwen3-asr-0.6b",
 };
+
+const PROFILE_ID_ALIASES = {
+  nla_v3: "nla_v3",
+  "nla-v3": "nla_v3",
+  sense_voice: "sense_voice",
+  "sense-voice": "sense_voice",
+  nvs_m_v1: "nvs_m_v1",
+  "nvs-m-v1": "nvs_m_v1",
+  nvs_p_v5: "nvs_p_v5",
+  "nvs-p-v5": "nvs_p_v5",
+  "nvs-p-v1": "nvs_p_v5",
+  nvs_p_v1: "nvs_p_v5",
+  silero_vad: "silero_vad",
+  "silero-vad": "silero_vad",
+  qwen3_asr: "qwen3_asr",
+  "qwen3-asr": "qwen3_asr",
+};
+
+export function resolveProfileId(profileId) {
+  const raw = String(profileId || "").trim();
+  if (!raw) return "";
+  if (PROFILE_ID_ALIASES[raw]) return PROFILE_ID_ALIASES[raw];
+  const lower = raw.toLowerCase();
+  return PROFILE_ID_ALIASES[lower] || raw;
+}
+
+export function getProfileById(profileId) {
+  const resolved = resolveProfileId(profileId);
+  return (resolved && MODEL_PROFILES[resolved]) || null;
+}
+
+export function getModelDirForProfile(profileId, modelsRootOverride = "") {
+  const profile = getProfileById(profileId);
+  if (!profile) return "";
+  const modelsRoot = modelsRootOverride || getPaths().modelsRoot || ".\\LyricForge\\models";
+  return `${modelsRoot}\\${profile.subdir}`;
+}
+
+export function getMirrorKeyForProfile(profileId, cfgOverride = null) {
+  const profile = getProfileById(profileId);
+  if (!profile) return "";
+  const cfg = cfgOverride || getConfig();
+  let key = "";
+  if (profile.id === "nla_v3") {
+    key = cfg?.align?.nlaMirror;
+  } else if (profile.id === "sense_voice") {
+    key = cfg?.align?.svMirror;
+  } else if (profile.id === "nvs_m_v1" || profile.id === "nvs_p_v5") {
+    key = cfg?.generate?.nvsMirror;
+  } else if (profile.id === "silero_vad") {
+    key = cfg?.generate?.vadMirror;
+  } else if (profile.id === "qwen3_asr") {
+    key = cfg?.generate?.qwenAsrMirror;
+  }
+  return profile.mirrors[key] ? key : profile.defaultMirror;
+}
+
+export function startProfileDownload(profileId, cfgOverride = null, modelsRootOverride = "") {
+  if (!checkNativeAvailable()) return false;
+  const profile = getProfileById(profileId);
+  if (!profile) return false;
+  const cfg = cfgOverride || getConfig();
+  const dir = getModelDirForProfile(profile.id, modelsRootOverride);
+  const mirrorKey = getMirrorKeyForProfile(profile.id, cfg);
+  const mirror = profile.mirrors[mirrorKey] || Object.values(profile.mirrors)[0];
+  const files = profile.files(mirror.baseUrl, dir);
+  const res = nativeCallJson("lyricforge.download_start", [
+    JSON.stringify({ tag: profile.id, files }),
+  ]);
+  return Boolean(res && res.ok);
+}
+
+export function deleteProfileFiles(profileId, cfgOverride = null, modelsRootOverride = "") {
+  const profile = getProfileById(profileId);
+  if (!profile) return false;
+  nativeCall("lyricforge.unload");
+  const dir = getModelDirForProfile(profile.id, modelsRootOverride);
+  for (let i = 0; i < profile.deleteFiles.length; i++) {
+    const p = `${dir}\\${profile.deleteFiles[i]}`;
+    try {
+      if (typeof betterncm_native !== "undefined" && betterncm_native.fs?.exists?.(p)) {
+        betterncm_native.fs.remove?.(p);
+      }
+    } catch {}
+  }
+  return true;
+}
 
 export function getActiveProfile(cfgOverride = null) {
   const cfg = cfgOverride || getConfig();
@@ -76,33 +299,17 @@ export function getActiveModelDir(cfgOverride = null, modelsRootOverride = "") {
 export function getActiveMirrorKey(cfgOverride = null) {
   const cfg = cfgOverride || getConfig();
   const profile = getActiveProfile(cfg);
-  const key = profile.id === "nla_v3" ? cfg?.align?.nlaMirror : cfg?.align?.svMirror;
-  return profile.mirrors[key] ? key : profile.defaultMirror;
+  return getMirrorKeyForProfile(profile.id, cfg);
 }
 
 export function startModelDownload(cfgOverride = null, modelsRootOverride = "") {
-  if (!checkNativeAvailable()) return false;
   const cfg = cfgOverride || getConfig();
   const profile = getActiveProfile(cfg);
-  const dir = getActiveModelDir(cfg, modelsRootOverride);
-  const mirrorKey = getActiveMirrorKey(cfg);
-  const mirror = profile.mirrors[mirrorKey] || Object.values(profile.mirrors)[0];
-  const files = profile.files(mirror.baseUrl, dir);
-  const res = nativeCallJson("lyricforge.download_start", [JSON.stringify({ files })]);
-  return Boolean(res && res.ok);
+  return startProfileDownload(profile.id, cfg, modelsRootOverride);
 }
 
 export function deleteModelFiles(cfgOverride = null, modelsRootOverride = "") {
-  nativeCall("lyricforge.unload");
   const cfg = cfgOverride || getConfig();
   const profile = getActiveProfile(cfg);
-  const dir = getActiveModelDir(cfg, modelsRootOverride);
-  for (let i = 0; i < profile.deleteFiles.length; i++) {
-    const p = `${dir}\\${profile.deleteFiles[i]}`;
-    try {
-      if (typeof betterncm_native !== "undefined" && betterncm_native.fs?.exists?.(p)) {
-        betterncm_native.fs.remove?.(p);
-      }
-    } catch {}
-  }
+  return deleteProfileFiles(profile.id, cfg, modelsRootOverride);
 }

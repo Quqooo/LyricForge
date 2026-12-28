@@ -854,7 +854,7 @@ export function createAlignController({ getConfig, nativeBridge, cache, sink, pa
         const cacheIncomplete = Boolean(cacheSnap && !cacheSnap.complete);
 
         if (
-          (activeFallbackCount > 0 || cacheIncomplete) &&
+          (cacheIncomplete || (!cacheSnap && activeFallbackCount > 0)) &&
           !activeLocalAudioPath &&
           activeCacheRetryCount < MAX_CACHE_UPGRADE_RETRIES
         ) {

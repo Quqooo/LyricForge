@@ -1,10 +1,11 @@
-// 3 标签页设置容器与生命周期管理
+// 4 标签页设置容器与生命周期管理（生成 / 翻译 / 对齐 / 通用）
 
 import { createBadge } from "./components.js";
 import { createTopbar } from "./topbar.js";
 import { createGenerateTab } from "./tab-generate.js";
 import { createTranslateTab } from "./tab-translate.js";
 import { createAlignTab } from "./tab-align.js";
+import { createGeneralTab } from "./tab-general.js";
 
 let rememberedTab = "generate";
 
@@ -12,6 +13,7 @@ const TABS = [
   { id: "generate", label: "生成" },
   { id: "translate", label: "翻译" },
   { id: "align", label: "对齐" },
+  { id: "general", label: "通用" },
 ];
 
 export function createSettingsPanel(ctx) {
@@ -46,7 +48,7 @@ export function createSettingsPanel(ctx) {
   h2.textContent = "LyricForge";
   const ver = document.createElement("span");
   ver.className = "lf-version";
-  ver.textContent = `v${resolvePublicApi()?.version || "0.1.0"} · 歌词生成 / 对齐 / 翻译`;
+  ver.textContent = `v${resolvePublicApi()?.version || "0.1.0"} · 歌词生成 / 翻译 / 对齐 / 通用`;
   titleWrap.appendChild(h2);
   titleWrap.appendChild(ver);
 
@@ -56,10 +58,10 @@ export function createSettingsPanel(ctx) {
   panel.appendChild(header);
 
   // ── 顶部当前歌曲快捷操作栏 ───────────────────────────────────────────────────
-  const topbar = createTopbar({ publicApi, getPublicApi });
+  const topbar = createTopbar({ publicApi, getPublicApi, getConfig });
   panel.appendChild(topbar.el);
 
-  // ── 3 分页导航栏（「生成」 / 「翻译」 / 「对齐」） ─────────────────────────
+  // ── 4 分页导航栏（「生成」 / 「翻译」 / 「对齐」 / 「通用」） ────────────────
   const tabBar = document.createElement("div");
   tabBar.className = "lf-tabs";
 
@@ -67,18 +69,42 @@ export function createSettingsPanel(ctx) {
   const tabButtons = new Map();
 
   const tabViews = {
-    generate: createGenerateTab({ getConfig, updateConfig, saveConfig }),
-    translate: createTranslateTab({ getConfig, updateConfig, saveConfig }),
+    generate: createGenerateTab({
+      getConfig,
+      updateConfig,
+      saveConfig,
+      models,
+      nativeBridge,
+      events,
+    }),
+    translate: createTranslateTab({
+      getConfig,
+      updateConfig,
+      saveConfig,
+      events,
+    }),
     align: createAlignTab({
       getConfig,
       updateConfig,
       saveConfig,
       models,
+      nativeBridge,
+      publicApi,
+      getPublicApi,
+      events,
+    }),
+    general: createGeneralTab({
+      getConfig,
+      updateConfig,
+      saveConfig,
       cache,
       nativeBridge,
       publicApi,
       getPublicApi,
       events,
+      onMasterToggle: () => {
+        topbar.refresh();
+      },
     }),
   };
 
@@ -118,7 +144,7 @@ export function createSettingsPanel(ctx) {
   }
 
   function refreshAll() {
-    ver.textContent = `v${resolvePublicApi()?.version || "0.1.0"} · 歌词生成 / 对齐 / 翻译`;
+    ver.textContent = `v${resolvePublicApi()?.version || "0.1.0"} · 歌词生成 / 翻译 / 对齐 / 通用`;
     syncNativeBadge();
     topbar.refresh();
     const activeView = tabViews[rememberedTab];
@@ -153,8 +179,9 @@ export function createSettingsPanel(ctx) {
       }
       syncNativeBadge();
       topbar.refresh();
-      if (rememberedTab === "align") {
-        tabViews.align.refreshStatus();
+      const activeView = tabViews[rememberedTab];
+      if (activeView && typeof activeView.refreshStatus === "function") {
+        activeView.refreshStatus();
       }
       return;
     }

@@ -2,7 +2,7 @@
 // 全部原生调用严格使用 lyricforge.* 命名空间
 
 import { getConfig, getPaths } from "./config.js";
-import { getActiveModelDir, getActiveProfile } from "./models.js";
+import { getActiveModelDir, getActiveProfile, getModelDirForProfile } from "./models.js";
 
 let nativeAvailable = false;
 
@@ -52,17 +52,82 @@ export function syncNativeConfig(cfgOverride = null, pathsOverride = null) {
   if (!nativeAvailable && !checkNativeAvailable()) return false;
   const cfg = cfgOverride || getConfig();
   const paths = pathsOverride || getPaths();
+  const modelsRoot = paths.modelsRoot || "";
   const profile = getActiveProfile(cfg);
-  const modelDir = getActiveModelDir(cfg, paths.modelsRoot);
+  const modelDir = getActiveModelDir(cfg, modelsRoot);
+  const nvsDir = getModelDirForProfile("nvs_m_v1", modelsRoot);
+  const vadDir = getModelDirForProfile("silero_vad", modelsRoot);
+  const vadPath = vadDir ? `${vadDir}\\silero_vad.onnx` : "";
+  const svDir = getModelDirForProfile("sense_voice", modelsRoot);
+  const qwenAsrDir = getModelDirForProfile("qwen3_asr", modelsRoot);
+  const rawNvsModel = String(cfg?.generate?.nvsModel || "").trim().toLowerCase();
+  const nvsModel =
+    rawNvsModel === "nvs-p-v5" ||
+    rawNvsModel === "nvs_p_v5" ||
+    rawNvsModel === "nvs-p-v1" ||
+    rawNvsModel === "nvs_p_v1"
+      ? "nvs-p-v5"
+      : "nvs-m-v1";
+  const rawVadThresh = Number(cfg?.generate?.vadThreshold);
+  const vadThreshold = Number.isFinite(rawVadThresh)
+    ? Math.min(0.9, Math.max(0.1, rawVadThresh))
+    : 0.45;
+
   const res = nativeCallJson("lyricforge.configure", [
     JSON.stringify({
       modelType: profile.id,
       modelDir,
       numThreads: cfg?.align?.numThreads || 2,
       idleUnloadSec: Math.max(60, (cfg?.align?.idleUnloadMin || 5) * 60),
+      nvsModel,
+      nvsDir,
+      vadPath,
+      svDir,
+      qwenAsrDir,
+      vadThreshold,
     }),
   ]);
   return Boolean(res && res.ok);
+}
+
+export function localAsrStart(reqObj) {
+  if (!nativeAvailable && !checkNativeAvailable()) {
+    return { ok: false, errorCode: "NATIVE_UNAVAILABLE", error: "原生模块未加载" };
+  }
+  const payload = typeof reqObj === "string" ? reqObj : JSON.stringify(reqObj || {});
+  return (
+    nativeCallJson("lyricforge.local_asr_start", [payload]) || {
+      ok: false,
+      errorCode: "NATIVE_CALL_FAILED",
+      error: "调用 lyricforge.local_asr_start 失败",
+    }
+  );
+}
+
+export function localAsrPoll(jobId) {
+  if (!nativeAvailable && !checkNativeAvailable()) {
+    return { ok: false, errorCode: "NATIVE_UNAVAILABLE", error: "原生模块未加载" };
+  }
+  return (
+    nativeCallJson("lyricforge.local_asr_poll", [Number(jobId) || 0]) || {
+      ok: false,
+      errorCode: "NATIVE_CALL_FAILED",
+      error: "调用 lyricforge.local_asr_poll 失败",
+    }
+  );
+}
+
+export function localAsrCancel(jobId = 0) {
+  if (!nativeAvailable && !checkNativeAvailable()) {
+    return { ok: false, errorCode: "NATIVE_UNAVAILABLE", error: "原生模块未加载" };
+  }
+  return (
+    nativeCallJson("lyricforge.local_asr_cancel", [Number(jobId) || 0]) || {
+      ok: false,
+      errorCode: "NATIVE_CALL_FAILED",
+      error: "调用 lyricforge.local_asr_cancel 失败",
+    }
+  );
 }
 
 export function getNcmAudioCacheDir() {

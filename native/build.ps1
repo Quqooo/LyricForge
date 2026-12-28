@@ -35,7 +35,8 @@ $nlaSources = @(
   (Join-Path $nlaDir 'lyricalign\neri_lyricalign_session.cpp'),
   (Join-Path $nlaDir 'lyricalign\neri_lyricalign_song.cpp'),
   (Join-Path $nlaDir 'lyricalign\neri_lyricalign_words.cpp'),
-  (Join-Path $nlaDir 'vocalsep\neri_vocalsep_fft.cpp')
+  (Join-Path $nlaDir 'vocalsep\neri_vocalsep_fft.cpp'),
+  (Join-Path $nlaDir 'vocalsep\neri_vocalsep_stft.cpp')
 )
 
 & $gpp -shared -O3 -mavx2 -mfma -std=c++17 -DUNICODE -D_UNICODE `
