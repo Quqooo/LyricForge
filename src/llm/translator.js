@@ -282,7 +282,10 @@ export function createTranslator({
     const controller = new AbortController();
     registerController(songId, controller);
 
-    const granularity = (cfg.translate && cfg.translate.streamGranularity) || "line";
+    const granularity =
+      (cfg && cfg.general && cfg.general.streamGranularity) ||
+      (cfg && cfg.translate && cfg.translate.streamGranularity) ||
+      "line";
     const systemPrompt = buildSystemPrompt(kind, customPrompt);
     const userPrompt = formatIndexedLyricsInput(indexedLines, songMeta);
 

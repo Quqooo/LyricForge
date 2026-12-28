@@ -4,7 +4,6 @@ import { DEFAULT_PROMPTS, FORMAT_CONSTRAINTS } from "../llm/prompts.js";
 import {
   createCard,
   createEndpointForm,
-  createGlassSelect,
   createPromptEditor,
   createRange,
   createRow,
@@ -33,11 +32,6 @@ const PROMPT_SUBTABS = [
     editorLabel: "翻译 + 音译合并请求提示词",
     editorDesc: "音译复用翻译模型且同时需要翻译与音译时，单次流式请求同时产出译文与音译",
   },
-];
-
-const STREAM_GRANULARITY_OPTIONS = [
-  { value: "line", label: "line · 逐句原地增量推送（当前默认）" },
-  { value: "char", label: "char · 逐字流式增量（预留协议）" },
 ];
 
 export function createTranslateTab({ getConfig, updateConfig, saveConfig, events } = {}) {
@@ -107,40 +101,10 @@ export function createTranslateTab({ getConfig, updateConfig, saveConfig, events
     thresholdRange.el
   );
 
-  const granularityNote = document.createElement("div");
-  granularityNote.className = "lf-note";
-  function syncGranularityNote(mode) {
-    if (mode === "char") {
-      granularityNote.textContent =
-        "已切换为预留的 char 逐字流式增量协议（40ms 帧节流派发 lyricforge-patch 事件，行完成时同步写入 currentLyrics）；当前需等待 RNPN-Native 接入该事件后展示逐字流式效果。";
-      granularityNote.style.display = "";
-    } else {
-      granularityNote.style.display = "none";
-    }
-  }
-
-  const granularitySelect = createGlassSelect(
-    STREAM_GRANULARITY_OPTIONS,
-    tr.streamGranularity || "line",
-    (val) => {
-      savePatch({ streamGranularity: val });
-      syncGranularityNote(val);
-    },
-    { width: "260px" }
-  );
-  const rowGranularity = createRow(
-    "流式推送粒度",
-    "默认 line（每完成一句立即原地刷新 RNPN-Native 与 LyricBarNext）；char 为逐字流式预留契约",
-    granularitySelect.el
-  );
-  syncGranularityNote(tr.streamGranularity || "line");
-
   cardStrategy.el.appendChild(rowAutoTranslate.el);
   cardStrategy.el.appendChild(rowAutoRomanize.el);
   cardStrategy.el.appendChild(rowAttachAudio.el);
   cardStrategy.el.appendChild(rowThreshold.el);
-  cardStrategy.el.appendChild(rowGranularity.el);
-  cardStrategy.el.appendChild(granularityNote);
   el.appendChild(cardStrategy.el);
 
   // ── 卡片 2：翻译独立端点（方案 A） ─────────────────────────────────────────
@@ -246,8 +210,6 @@ export function createTranslateTab({ getConfig, updateConfig, saveConfig, events
     swAutoRomanize.setChecked(Boolean(latest.autoRomanize));
     swAttachAudio.setChecked(Boolean(latest.attachAudio));
     thresholdRange.setValue(latest.foreignLineThreshold ?? 2);
-    granularitySelect.setValue(latest.streamGranularity || "line");
-    syncGranularityNote(latest.streamGranularity || "line");
     translateEndpointForm.update(latest.endpoint);
     swRomaIndependent.setChecked(Boolean(latest.romanizeIndependent));
     romanizeCollapse.classList.toggle("is-hidden", !latest.romanizeIndependent);

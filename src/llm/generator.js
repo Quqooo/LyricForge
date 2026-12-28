@@ -160,6 +160,76 @@ function countNonSpaceChars(lines) {
   return n;
 }
 
+function resolveStreamGranularity(cfg) {
+  const raw = cfg?.general?.streamGranularity || cfg?.translate?.streamGranularity || "line";
+  return raw === "char" ? "char" : "line";
+}
+
+function cleanStreamingPolishLine(rawLine, isPartial) {
+  let line = String(rawLine || "").trim();
+  if (!line) return "";
+  if (/^```/.test(line)) return "";
+  if (LRC_METADATA_TAG_RE.test(line)) return "";
+  if (POLISH_SECTION_TAG_RE.test(line)) return "";
+  // 正在吐出的半行若仍是未闭合的方括号前缀（如 "[00:12" 或 "[Verse"），暂缓显示
+  if (isPartial && /^\s*\[[^\]]*$/.test(line)) return "";
+  line = line.replace(LRC_TIMESTAMP_RE, "").trim();
+  line = line.replace(POLISH_INDEX_PREFIX_RE, "").trim();
+  return line;
+}
+
+function extractStreamingGeneratedSnapshot(rawText) {
+  const normalized = String(rawText || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const lastNl = normalized.lastIndexOf("\n");
+  const completeRaw = lastNl >= 0 ? normalized.slice(0, lastNl) : "";
+  const tailRaw = lastNl >= 0 ? normalized.slice(lastNl + 1) : normalized;
+
+  const parsedComplete = parseGeneratedLyricsOutput(completeRaw);
+  const trimmedTail = tailRaw.trim();
+  let partialLine = "";
+  let partialBody = "";
+  let tailHasTs = false;
+
+  if (
+    trimmedTail &&
+    !/^```/.test(trimmedTail) &&
+    !LRC_METADATA_TAG_RE.test(trimmedTail) &&
+    !/^\s*\[[^\]]*$/.test(trimmedTail)
+  ) {
+    if (LRC_TIMESTAMP_RE.test(trimmedTail)) {
+      const body = trimmedTail.replace(LRC_TIMESTAMP_RE, "").trim();
+      if (body) {
+        tailHasTs = true;
+        partialLine = trimmedTail;
+        partialBody = body;
+      }
+    } else {
+      partialLine = trimmedTail;
+      partialBody = trimmedTail;
+    }
+  }
+
+  return {
+    completedLrc: parsedComplete.lrcText,
+    completedPlain: parsedComplete.plainLines,
+    completedHasTs: parsedComplete.hasTimestamps,
+    partialLine,
+    partialBody,
+    hasTimestamps: parsedComplete.hasTimestamps || tailHasTs,
+  };
+}
+
+function extractStreamingPolishSnapshot(rawText) {
+  const normalized = String(rawText || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const lastNl = normalized.lastIndexOf("\n");
+  const completeRaw = lastNl >= 0 ? normalized.slice(0, lastNl) : "";
+  const tailRaw = lastNl >= 0 ? normalized.slice(lastNl + 1) : normalized;
+
+  const completedLines = parsePolishedLyricsOutput(completeRaw);
+  const partialLine = cleanStreamingPolishLine(tailRaw, true);
+  return { completedLines, partialLine };
+}
+
 function resolvePolishEndpoint(cfg) {
   const transEp = cfg?.translate?.endpoint;
   if (isEndpointReady(transEp)) return transEp;
@@ -298,6 +368,9 @@ export function createGenerator({
             ? transport
             : undefined);
 
+        const streamedAsrLines = [];
+        const streamGranularity = resolveStreamGranularity(cfg);
+
         const asrRes = await transcribeLocalLyrics({
           songId: resolvedSongId,
           audioPath,
@@ -312,6 +385,19 @@ export function createGenerator({
           signal: controller.signal,
           nativeBridge,
           transport: injectedLocalTransport,
+          onLine: (lineObj) => {
+            if (!lineObj || !lineObj.text) return;
+            streamedAsrLines.push(lineObj.text);
+            if (sink && typeof sink.streamGeneratedLyrics === "function") {
+              sink.streamGeneratedLyrics(
+                resolvedSongId,
+                "",
+                streamedAsrLines,
+                false,
+                { isPartialTail: false, granularity: streamGranularity }
+              );
+            }
+          },
           onProgress: (prog) => {
             if (!prog || !prog.state) return;
             if (prog.state === "decoding") {
@@ -382,6 +468,8 @@ export function createGenerator({
                   : undefined;
 
               let collectedPolish = "";
+              let lastPushedPolishCompleted = 0;
+              let lastPushedPolishTail = "";
               const polishRes = await streamLlmRequest({
                 endpoint: polishEp,
                 systemPrompt: buildSystemPrompt("polish", gCfg.polishPrompt),
@@ -393,6 +481,39 @@ export function createGenerator({
                 transport: polishTransport,
                 onTextDelta: (chunk) => {
                   collectedPolish += chunk;
+                  if (!sink || typeof sink.streamGeneratedLyrics !== "function") return;
+                  const snap = extractStreamingPolishSnapshot(collectedPolish);
+                  const compLen = snap.completedLines.length;
+                  const hasNewCompleted = compLen > lastPushedPolishCompleted;
+                  const hasNewTail =
+                    streamGranularity === "char" &&
+                    Boolean(snap.partialLine) &&
+                    snap.partialLine !== lastPushedPolishTail;
+
+                  if (hasNewCompleted) {
+                    lastPushedPolishCompleted = compLen;
+                    lastPushedPolishTail = "";
+                    const merged =
+                      compLen < rawPlainLines.length
+                        ? snap.completedLines.concat(rawPlainLines.slice(compLen))
+                        : snap.completedLines;
+                    sink.streamGeneratedLyrics(resolvedSongId, "", merged, false, {
+                      isPartialTail: false,
+                      granularity: streamGranularity,
+                    });
+                  }
+                  if (hasNewTail) {
+                    lastPushedPolishTail = snap.partialLine;
+                    const activeLines = snap.completedLines.concat([snap.partialLine]);
+                    const merged =
+                      activeLines.length < rawPlainLines.length
+                        ? activeLines.concat(rawPlainLines.slice(activeLines.length))
+                        : activeLines;
+                    sink.streamGeneratedLyrics(resolvedSongId, "", merged, false, {
+                      isPartialTail: true,
+                      granularity: streamGranularity,
+                    });
+                  }
                 },
               });
 
@@ -492,7 +613,10 @@ export function createGenerator({
       const systemPrompt = buildSystemPrompt("generate", gCfg.prompt);
       const userPrompt = buildGenerateUserPrompt(songMeta);
 
+      const streamGranularity = resolveStreamGranularity(cfg);
       let collectedText = "";
+      let lastPushedGenCompleted = 0;
+      let lastPushedGenTail = "";
       const res = await streamLlmRequest({
         endpoint,
         systemPrompt,
@@ -527,6 +651,40 @@ export function createGenerator({
         },
         onTextDelta: (chunk) => {
           collectedText += chunk;
+          if (!sink || typeof sink.streamGeneratedLyrics !== "function") return;
+          const snap = extractStreamingGeneratedSnapshot(collectedText);
+          const compLen = snap.completedPlain.length;
+          const hasNewCompleted = compLen > lastPushedGenCompleted;
+          const hasNewTail =
+            streamGranularity === "char" &&
+            Boolean(snap.partialBody) &&
+            snap.partialBody !== lastPushedGenTail;
+
+          if (hasNewCompleted) {
+            lastPushedGenCompleted = compLen;
+            lastPushedGenTail = "";
+            sink.streamGeneratedLyrics(
+              resolvedSongId,
+              snap.completedLrc,
+              snap.completedPlain,
+              snap.completedHasTs,
+              { isPartialTail: false, granularity: streamGranularity }
+            );
+          }
+          if (hasNewTail) {
+            lastPushedGenTail = snap.partialBody;
+            const nextLrc = snap.completedLrc
+              ? `${snap.completedLrc}\n${snap.partialLine}`
+              : snap.partialLine;
+            const nextPlain = snap.completedPlain.concat([snap.partialBody]);
+            sink.streamGeneratedLyrics(
+              resolvedSongId,
+              nextLrc,
+              nextPlain,
+              snap.hasTimestamps,
+              { isPartialTail: true, granularity: streamGranularity }
+            );
+          }
         },
       });
 

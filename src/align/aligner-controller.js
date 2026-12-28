@@ -819,7 +819,14 @@ export function createAlignController({ getConfig, nativeBridge, cache, sink, pa
         }
       }
 
-      if (hasNewLines && (!activeAppliedOnce || nearPlayhead || res.done)) {
+      const hasRnpPatchApi =
+        typeof window !== "undefined" &&
+        Boolean(
+          window.rnpLyrics &&
+            typeof window.rnpLyrics.version === "function" &&
+            typeof window.rnpLyrics.patch === "function"
+        );
+      if (hasNewLines && (!activeAppliedOnce || nearPlayhead || res.done || (hasRnpPatchApi && !activeLinesRef?.unsynced))) {
         activeAppliedOnce = true;
         applyToSink(activeLinesRef, activeAlignedMap, activeSongId, activeProfileId);
       } else if (res.done && activeAlignedMap.size > 0) {

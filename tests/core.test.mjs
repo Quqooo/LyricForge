@@ -610,59 +610,85 @@ describe("sink/lyric-sink", () => {
     sink.dispose();
   });
 
-  it("char mode throttles and merges patches within 40ms via lyricforge-patch", async () => {
-    const sink = createLyricSink({
-      getConfig: () => ({ translate: { streamGranularity: "char" } }),
-      getPlayingSongId: () => "300",
-    });
+  it("char mode throttles and merges patches within 40ms via window.rnpLyrics.patch", async () => {
+    const patches = [];
+    const lbnEvents = [];
+    let rev = 1;
+    globalThis.document.addEventListener("lbn-lyrics-updated", (e) => lbnEvents.push(e.detail));
 
     globalThis.currentLyrics = {
+      songId: "300",
       hash: "300-base",
       unsynced: false,
       lyrics: [{ time: 1000, originalLyric: "Hello" }],
     };
 
-    const patches = [];
-    globalThis.document.addEventListener("lyricforge-patch", (e) => patches.push(e.detail));
+    globalThis.rnpLyrics = {
+      version: () => ({ songId: "300", revision: rev }),
+      patch: (req) => {
+        if (req.revision !== rev) return false;
+        patches.push(req);
+        const rows = globalThis.currentLyrics.lyrics.slice();
+        for (const p of req.patches) {
+          rows[p.index] = Object.assign({}, rows[p.index], { [p.field]: p.value });
+        }
+        rev++;
+        globalThis.currentLyrics = Object.assign({}, globalThis.currentLyrics, {
+          lyrics: rows,
+          amend: true,
+        });
+        globalThis.document.dispatchEvent(new CustomEvent("lyrics-updated", { detail: globalThis.currentLyrics }));
+        return true;
+      },
+      replace: () => true,
+    };
 
-    sink.pushStreamDelta({
-      kind: "char",
-      songId: "300",
-      lineIndex: 0,
-      field: "translatedLyric",
-      append: "你",
-      fullText: "你",
-    });
-    sink.pushStreamDelta({
-      kind: "char",
-      songId: "300",
-      lineIndex: 0,
-      field: "translatedLyric",
-      append: "好",
-      fullText: "你好",
-    });
+    try {
+      const sink = createLyricSink({
+        getConfig: () => ({ general: { streamGranularity: "char" } }),
+        getPlayingSongId: () => "300",
+      });
 
-    await delay(70);
-    assert.equal(patches.length, 1, "consecutive char deltas within 40ms should coalesce into 1 patch event");
-    assert.equal(patches[0].songId, "300");
-    assert.ok(patches[0].rev >= 1);
-    assert.equal(patches[0].patches[0].index, 0);
-    assert.equal(patches[0].patches[0].field, "translatedLyric");
-    assert.equal(patches[0].patches[0].text, "你好");
-    assert.equal(patches[0].patches[0].final, false);
+      sink.pushStreamDelta({
+        kind: "char",
+        songId: "300",
+        lineIndex: 0,
+        field: "translatedLyric",
+        append: "你",
+        fullText: "你",
+      });
+      sink.pushStreamDelta({
+        kind: "char",
+        songId: "300",
+        lineIndex: 0,
+        field: "translatedLyric",
+        append: "好",
+        fullText: "你好",
+      });
 
-    sink.pushStreamDelta({
-      kind: "line",
-      songId: "300",
-      lineIndex: 0,
-      field: "translatedLyric",
-      text: "你好世界",
-    });
-    await delay(70);
-    assert.equal(globalThis.currentLyrics.lyrics[0].translatedLyric, "你好世界");
-    assert.equal(patches[patches.length - 1].patches[0].final, true);
+      await delay(70);
+      assert.equal(patches.length, 1, "consecutive char deltas within 40ms should coalesce into 1 rnpLyrics.patch call");
+      assert.equal(patches[0].songId, "300");
+      assert.equal(patches[0].patches[0].index, 0);
+      assert.equal(patches[0].patches[0].field, "translatedLyric");
+      assert.equal(patches[0].patches[0].value, "你好");
+      assert.equal(lbnEvents.length, 0, "partial char delta must not spam lbn-lyrics-updated");
 
-    sink.dispose();
+      sink.pushStreamDelta({
+        kind: "line",
+        songId: "300",
+        lineIndex: 0,
+        field: "translatedLyric",
+        text: "你好世界",
+      });
+      await delay(70);
+      assert.equal(globalThis.currentLyrics.lyrics[0].translatedLyric, "你好世界");
+      assert.equal(lbnEvents.length, 1, "line completion should trigger line-level lbn-lyrics-updated");
+
+      sink.dispose();
+    } finally {
+      delete globalThis.rnpLyrics;
+    }
   });
 
   it("applyGeneratedLyrics marks line-level unsynced=true when hasTimestamps=false", () => {
@@ -716,37 +742,51 @@ describe("sink/lyric-sink", () => {
 
   it("drops buffered char mode 40ms patches when track changes before timer fires", async () => {
     let playingSongId = "300";
-    const sink = createLyricSink({
-      getConfig: () => ({ translate: { streamGranularity: "char" } }),
-      getPlayingSongId: () => playingSongId,
-    });
-
-    globalThis.currentLyrics = {
-      hash: "300-base",
-      unsynced: false,
-      lyrics: [{ time: 1000, originalLyric: "Hello" }],
+    const patches = [];
+    let rev = 1;
+    globalThis.rnpLyrics = {
+      version: () => (globalThis.currentLyrics ? { songId: playingSongId, revision: rev } : null),
+      patch: (req) => {
+        patches.push(req);
+        rev++;
+        return true;
+      },
+      replace: () => true,
     };
 
-    const patches = [];
-    globalThis.document.addEventListener("lyricforge-patch", (e) => patches.push(e.detail));
+    try {
+      const sink = createLyricSink({
+        getConfig: () => ({ general: { streamGranularity: "char" } }),
+        getPlayingSongId: () => playingSongId,
+      });
 
-    sink.pushStreamDelta({
-      kind: "char",
-      songId: "300",
-      lineIndex: 0,
-      field: "translatedLyric",
-      append: "你",
-      fullText: "你",
-    });
+      globalThis.currentLyrics = {
+        songId: "300",
+        hash: "300-base",
+        unsynced: false,
+        lyrics: [{ time: 1000, originalLyric: "Hello" }],
+      };
 
-    // Switch track before 40ms debounce timer fires
-    playingSongId = "999";
-    globalThis.currentLyrics = null;
+      sink.pushStreamDelta({
+        kind: "char",
+        songId: "300",
+        lineIndex: 0,
+        field: "translatedLyric",
+        append: "你",
+        fullText: "你",
+      });
 
-    await delay(70);
-    assert.equal(patches.length, 0, "stale lyricforge-patch must not be dispatched after track switch");
+      // Switch track before 40ms debounce timer fires
+      playingSongId = "999";
+      globalThis.currentLyrics = null;
 
-    sink.dispose();
+      await delay(70);
+      assert.equal(patches.length, 0, "stale rnpLyrics.patch must not be invoked after track switch");
+
+      sink.dispose();
+    } finally {
+      delete globalThis.rnpLyrics;
+    }
   });
 });
 

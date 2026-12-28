@@ -1,8 +1,10 @@
 // LyricSink 推送层：
-// - line 模式（默认）：原地写入 window.currentLyrics.lyrics[i] + amend: true 派发 lyrics-updated / lbn-lyrics-updated
-// - char 模式（完整预留）：40ms 节流合并后派发 lyricforge-patch 自定义事件，并在行完成时同步写入 currentLyrics
-// - applyAlignedWords：合并对齐结果时必须保留最新的 translatedLyric / romanLyric
-// - applyGeneratedLyrics：生成后标准化注入 window.currentLyrics（无时间轴时标注 lyrics[0].unsynced = true）
+// - 正式接入 RNPN-Native 通用接口 window.rnpLyrics ({ version, patch, replace })
+// - char 模式（逐字级流式增量）：仅在检测到 window.rnpLyrics 时启用，40ms 节流合并后调用 rnpLyrics.patch；
+//   对于网易云原生与其他歌词显示插件（如 LyricBarNext），始终保持通用源替换与逐句级更新（仅在行定稿时派发）
+// - line 模式（默认）：全宿主通用，每完成一句或一批对齐结果即刻原地增量更新
+// - applyAlignedWords：合并对齐结果时必须保留最新的 translatedLyric / romanLyric，优先走局部行 dynamicLyric patch
+// - streamGeneratedLyrics / applyGeneratedLyrics：支持云端听写、本地 ASR、LLM 润色全链路流式上屏与终态落定
 // - LBN 覆写防护：阻止第三方异步请求将已增强歌词覆盖回素版
 
 import {
@@ -14,12 +16,111 @@ import {
   parsePlainLines,
 } from "../core/lyric-parser.js";
 
+const MAX_RNP_TEXT_LEN = 2048;
+const MAX_RNP_TIME = 2147483647;
+
+export function getRnpLyricsApi() {
+  if (typeof window === "undefined") return null;
+  const api = window.rnpLyrics;
+  if (
+    api &&
+    typeof api.version === "function" &&
+    typeof api.patch === "function" &&
+    typeof api.replace === "function"
+  ) {
+    return api;
+  }
+  return null;
+}
+
+export function sanitizeRnpText(raw) {
+  const s = String(raw ?? "")
+    .replace(/[\r\n\t\0]+/g, " ")
+    .trim();
+  return s.length > MAX_RNP_TEXT_LEN ? s.slice(0, MAX_RNP_TEXT_LEN) : s;
+}
+
+function clampRnpTime(ms) {
+  const n = Math.round(Number(ms) || 0);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return n > MAX_RNP_TIME ? MAX_RNP_TIME : n;
+}
+
+function sanitizeDynamicWordsForRnp(words) {
+  if (!Array.isArray(words) || words.length === 0) return [];
+  const out = [];
+  let prevTime = 0;
+  for (let i = 0; i < words.length && out.length < 2048; i++) {
+    const w = words[i];
+    if (!w) continue;
+    const rawWord = String(w.word ?? "").replace(/[\r\n\t\0]+/g, " ");
+    if (!rawWord) continue;
+    const text = rawWord.length > MAX_RNP_TEXT_LEN ? rawWord.slice(0, MAX_RNP_TEXT_LEN) : rawWord;
+    let t = clampRnpTime(w.time);
+    if (t < prevTime) t = prevTime;
+    const d = clampRnpTime(w.duration);
+    prevTime = t;
+    const nextW = Object.assign({}, w, { word: text, time: t, duration: d });
+    out.push(nextW);
+  }
+  return out;
+}
+
+function sanitizeRowsForRnp(rows, unsynced) {
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  const out = [];
+  let lastTime = 0;
+  for (let i = 0; i < rows.length && out.length < 5000; i++) {
+    const r = rows[i];
+    if (!r || typeof r !== "object") continue;
+    let time = clampRnpTime(r.time);
+    if (!unsynced && time < lastTime) time = lastTime;
+    lastTime = time;
+    const nextRow = Object.assign({}, r, {
+      time,
+      originalLyric: sanitizeRnpText(r.originalLyric ?? ""),
+    });
+    if (nextRow.duration != null) {
+      nextRow.duration = clampRnpTime(nextRow.duration);
+    }
+    if (nextRow.translatedLyric !== undefined) {
+      nextRow.translatedLyric = sanitizeRnpText(nextRow.translatedLyric);
+    }
+    if (nextRow.romanLyric !== undefined) {
+      nextRow.romanLyric = sanitizeRnpText(nextRow.romanLyric);
+    }
+    if (Array.isArray(nextRow.dynamicLyric)) {
+      const cleanWords = sanitizeDynamicWordsForRnp(nextRow.dynamicLyric);
+      if (cleanWords.length > 0) {
+        nextRow.dynamicLyric = cleanWords;
+        nextRow.dynamicLyricTime = cleanWords[0].time;
+      } else {
+        delete nextRow.dynamicLyric;
+        delete nextRow.dynamicLyricTime;
+      }
+    }
+    out.push(nextRow);
+  }
+  return out;
+}
+
+function dynamicWordsEqual(a, b) {
+  if (a === b) return true;
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].word !== b[i].word || a[i].time !== b[i].time || a[i].duration !== b[i].duration) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {}) {
   const selfEmittedDetails = new WeakSet();
-  const charPatchMap = new Map(); // key: `${lineIndex}:${field}` -> patch
+  const charPatchMap = new Map(); // key: `${lineIndex}:${field}` -> { index, field, value, final }
   let charTimer = 0;
   let charSongId = "";
-  let patchRev = 0;
+  let selfDispatchDepth = 0;
   let disposed = false;
 
   function resolveCurrentSongId() {
@@ -29,6 +130,24 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
     if (cur?.songId && String(cur.songId) !== "0") return String(cur.songId);
     const hashId = String(cur?.hash || "").split("-")[0];
     return hashId && hashId !== "0" ? hashId : "";
+  }
+
+  function resolveConfiguredGranularity(opts = {}) {
+    if (opts && (opts.granularity === "char" || opts.granularity === "line")) {
+      return opts.granularity;
+    }
+    const cfg = typeof getConfig === "function" ? getConfig() : null;
+    const raw = cfg?.general?.streamGranularity || cfg?.translate?.streamGranularity || "line";
+    return raw === "char" ? "char" : "line";
+  }
+
+  // 逐字级流式更新仅适配 RNPN-Native（window.rnpLyrics）；其余宿主自动保持逐句级更新
+  function resolveEffectiveGranularity(opts = {}) {
+    const configured = resolveConfiguredGranularity(opts);
+    if (configured === "char" && getRnpLyricsApi()) {
+      return "char";
+    }
+    return "line";
   }
 
   function isSameSongLyrics(cur, songId) {
@@ -41,19 +160,81 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
     return Boolean(activeId && activeId === sid);
   }
 
+  function dispatchLbnOnly(cur, amend = true) {
+    if (!cur || !Array.isArray(cur.lyrics) || typeof document === "undefined") return;
+    const lbnDetail = {
+      lyrics: cur.lyrics,
+      unsynced: Boolean(cur.unsynced),
+      amend: Boolean(amend),
+    };
+    selfEmittedDetails.add(lbnDetail);
+    document.dispatchEvent(new CustomEvent("lbn-lyrics-updated", { detail: lbnDetail }));
+  }
+
   function dispatchAmendEvents(cur) {
     if (!cur || typeof document === "undefined") return;
     cur.amend = true;
     selfEmittedDetails.add(cur);
     document.dispatchEvent(new CustomEvent("lyrics-updated", { detail: cur }));
+    dispatchLbnOnly(cur, true);
+  }
 
-    const lbnDetail = {
-      lyrics: cur.lyrics,
-      unsynced: Boolean(cur.unsynced),
-      amend: true,
-    };
-    selfEmittedDetails.add(lbnDetail);
-    document.dispatchEvent(new CustomEvent("lbn-lyrics-updated", { detail: lbnDetail }));
+  function tryRnpPatch(songId, patches) {
+    const api = getRnpLyricsApi();
+    if (!api || !Array.isArray(patches) || patches.length === 0) return false;
+    const ver = api.version();
+    if (!ver || !ver.songId) return false;
+    if (songId && String(ver.songId) !== String(songId)) return false;
+
+    selfDispatchDepth++;
+    try {
+      const ok = Boolean(
+        api.patch({
+          songId: ver.songId,
+          revision: ver.revision,
+          patches,
+        })
+      );
+      if (ok && typeof window !== "undefined" && window.currentLyrics) {
+        selfEmittedDetails.add(window.currentLyrics);
+      }
+      return ok;
+    } catch {
+      return false;
+    } finally {
+      selfDispatchDepth--;
+    }
+  }
+
+  function tryRnpReplace(songId, rows, unsynced) {
+    const api = getRnpLyricsApi();
+    if (!api || !Array.isArray(rows) || rows.length === 0) return false;
+    const ver = api.version();
+    if (!ver || !ver.songId) return false;
+    if (songId && String(ver.songId) !== String(songId)) return false;
+
+    const cleanRows = sanitizeRowsForRnp(rows, Boolean(unsynced));
+    if (cleanRows.length === 0) return false;
+
+    selfDispatchDepth++;
+    try {
+      const ok = Boolean(
+        api.replace({
+          songId: ver.songId,
+          revision: ver.revision,
+          lyrics: cleanRows,
+          unsynced: Boolean(unsynced),
+        })
+      );
+      if (ok && typeof window !== "undefined" && window.currentLyrics) {
+        selfEmittedDetails.add(window.currentLyrics);
+      }
+      return ok;
+    } catch {
+      return false;
+    } finally {
+      selfDispatchDepth--;
+    }
   }
 
   function flushCharPatches(songIdOverride = "") {
@@ -61,28 +242,49 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
       clearTimeout(charTimer);
       charTimer = 0;
     }
-    if (charPatchMap.size === 0 || typeof document === "undefined") {
-      charPatchMap.clear();
+    if (charPatchMap.size === 0) {
       return;
     }
     const targetSongId = String(songIdOverride || charSongId || resolveCurrentSongId() || "");
     const liveSongId =
       typeof getPlayingSongId === "function" ? String(getPlayingSongId() || "") : "";
-    const patches = Array.from(charPatchMap.values());
+    const items = Array.from(charPatchMap.values());
     charPatchMap.clear();
+
     if (liveSongId && liveSongId !== "0" && targetSongId && liveSongId !== targetSongId) {
       charSongId = "";
       return;
     }
-    document.dispatchEvent(
-      new CustomEvent("lyricforge-patch", {
-        detail: {
-          songId: targetSongId,
-          rev: ++patchRev,
-          patches,
-        },
-      })
-    );
+
+    const rnpPatches = items.map((it) => ({
+      index: it.index,
+      field: it.field,
+      value: it.value,
+    }));
+    const hasFinal = items.some((it) => it.final);
+
+    const patchedViaRnp = tryRnpPatch(targetSongId, rnpPatches);
+    if (patchedViaRnp) {
+      // RNPN-Native 已收到 40ms 逐字增量补丁；其余歌词插件仅在行完成时接收逐句更新
+      if (hasFinal && typeof window !== "undefined" && window.currentLyrics) {
+        dispatchLbnOnly(window.currentLyrics, true);
+      }
+      return;
+    }
+
+    // 兜底：若 window.rnpLyrics 暂不可用或版本未同步，仅在包含完整行时触发通用逐句更新
+    if (hasFinal) {
+      const cur = typeof window !== "undefined" ? window.currentLyrics : null;
+      if (isSameSongLyrics(cur, targetSongId)) {
+        for (let i = 0; i < items.length; i++) {
+          const it = items[i];
+          if (it.final && cur.lyrics[it.index]) {
+            cur.lyrics[it.index][it.field] = it.value;
+          }
+        }
+        dispatchAmendEvents(cur);
+      }
+    }
   }
 
   function clearCharBuffer() {
@@ -94,21 +296,40 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
     charSongId = "";
   }
 
+  function enqueueCharPatch(songId, index, field, value, isFinal) {
+    if (charSongId && charSongId !== songId) {
+      clearCharBuffer();
+    }
+    charSongId = songId;
+    const key = `${index}:${field}`;
+    const prev = charPatchMap.get(key);
+    charPatchMap.set(key, {
+      index,
+      field,
+      value,
+      final: Boolean(isFinal || (prev && prev.final)),
+    });
+    if (!charTimer) {
+      charTimer = setTimeout(() => {
+        flushCharPatches(charSongId);
+      }, 40);
+    }
+  }
+
   function pushStreamDelta(delta, opts = {}) {
     if (disposed || !delta || typeof delta !== "object") return false;
-    const cfg = typeof getConfig === "function" ? getConfig() : null;
-    const granularity = opts.granularity || cfg?.translate?.streamGranularity || "line";
+    const granularity = resolveEffectiveGranularity(opts);
     const songId = String(delta.songId || resolveCurrentSongId() || "");
 
     if (delta.kind === "done") {
-      if (granularity === "char") flushCharPatches(songId);
+      flushCharPatches(songId);
       if (typeof onMutated === "function") {
         onMutated({ type: "stream-done", songId, totalLines: delta.totalLines || 0 });
       }
       return true;
     }
     if (delta.kind === "error") {
-      if (granularity === "char") flushCharPatches(songId);
+      flushCharPatches(songId);
       if (typeof onMutated === "function") {
         onMutated({ type: "stream-error", songId, message: delta.message || "" });
       }
@@ -121,36 +342,32 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
     const lineIdx = Number(delta.lineIndex);
     const field = delta.field;
     if (!Number.isInteger(lineIdx) || lineIdx < 0 || lineIdx >= cur.lyrics.length) return false;
-    if (field !== "translatedLyric" && field !== "romanLyric") return false;
+    if (field !== "originalLyric" && field !== "translatedLyric" && field !== "romanLyric") {
+      return false;
+    }
 
     if (granularity === "char") {
       const isFinal = delta.kind === "line";
-      const text = isFinal ? String(delta.text ?? "") : String(delta.fullText ?? "");
-      if (isFinal) {
-        cur.lyrics[lineIdx][field] = text;
-      }
-      if (charSongId && charSongId !== songId) {
-        clearCharBuffer();
-      }
-      charSongId = songId;
-      charPatchMap.set(`${lineIdx}:${field}`, {
-        index: lineIdx,
-        field,
-        text,
-        final: isFinal,
-      });
-      if (!charTimer) {
-        charTimer = setTimeout(() => {
-          flushCharPatches(charSongId);
-        }, 40);
+      const text = sanitizeRnpText(isFinal ? delta.text : delta.fullText);
+      enqueueCharPatch(songId, lineIdx, field, text, isFinal);
+      if (isFinal && typeof onMutated === "function") {
+        onMutated({ type: "stream-line", songId, lineIndex: lineIdx, field });
       }
       return true;
     }
 
-    // 默认 line 模式：忽略 char 增量，仅接收 line 完成事件并原地写入
+    // 通用 line 模式（或非 RNPN-Native 宿主）：忽略 char 增量，仅接收 line 完成事件并立即推送
     if (delta.kind !== "line") return false;
-    cur.lyrics[lineIdx][field] = String(delta.text ?? "");
-    dispatchAmendEvents(cur);
+    const text = sanitizeRnpText(delta.text);
+    const patchedViaRnp = tryRnpPatch(songId, [{ index: lineIdx, field, value: text }]);
+    if (patchedViaRnp) {
+      if (typeof window !== "undefined" && window.currentLyrics) {
+        dispatchLbnOnly(window.currentLyrics, true);
+      }
+    } else {
+      cur.lyrics[lineIdx][field] = text;
+      dispatchAmendEvents(cur);
+    }
     if (typeof onMutated === "function") {
       onMutated({ type: "stream-line", songId, lineIndex: lineIdx, field });
     }
@@ -172,10 +389,13 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
     }
     const wasUnsynced =
       options.wasUnsynced !== undefined ? Boolean(options.wasUnsynced) : Boolean(detail.unsynced);
+    const globalOffsetMs = Number(options.globalOffsetMs) || 0;
+
+    // 先落定积压的逐字译文草稿，避免对齐更新丢弃最新译文
+    flushCharPatches(songId);
 
     let baseLyrics = Array.isArray(options.baseLyrics) ? options.baseLyrics : detail.lyrics;
 
-    // 若调用方未提前做无时间轴插值，在此兜底处理
     if (!Array.isArray(options.baseLyrics) && wasUnsynced) {
       const times = new Array(detail.lyrics.length).fill(-1);
       for (let i = 0; i < detail.lyrics.length; i++) {
@@ -206,7 +426,6 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
       baseLyrics = detail.lyrics.map((line, idx) => Object.assign({}, line, { time: times[idx] }));
     }
 
-    // 关键：读取合并时最新的 window.currentLyrics?.lyrics 保留已写入的 translatedLyric / romanLyric
     const liveCur = typeof window !== "undefined" ? window.currentLyrics : null;
     const liveLyrics =
       liveCur &&
@@ -217,6 +436,7 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
         : null;
 
     let changed = false;
+    const changedDynamicPatches = [];
     const nextLyrics = baseLyrics.map((line, idx) => {
       const mergedLine = Object.assign({}, line);
       if (wasUnsynced && mergedLine.unsynced) {
@@ -241,39 +461,56 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
       if (!words || !words.length) return mergedLine;
 
       const maxEndMs = computeLineMaxEndMs(baseLyrics, idx);
-      const dynamicLyric = buildDynamicLyricWords(words, maxEndMs);
+      const dynamicLyric = sanitizeDynamicWordsForRnp(buildDynamicLyricWords(words, maxEndMs));
       if (!dynamicLyric.length) return mergedLine;
 
       changed = true;
       mergedLine.dynamicLyric = dynamicLyric;
       mergedLine.dynamicLyricTime = dynamicLyric[0].time;
+      if (!liveLyrics || !dynamicWordsEqual(liveLyrics[idx]?.dynamicLyric, dynamicLyric)) {
+        changedDynamicPatches.push({ index: idx, field: "dynamicLyric", value: dynamicLyric });
+      }
       return mergedLine;
     });
 
     if (!changed) return false;
 
-    const nextHash = `${songId}-lf${alignedByIndex.size}`;
-    const updated = Object.assign({}, detail, {
-      songId,
-      hash: nextHash,
-      lyrics: nextLyrics,
-      unsynced: false,
-      amend: !wasUnsynced,
-    });
-
-    selfEmittedDetails.add(updated);
-    if (typeof window !== "undefined") {
-      window.currentLyrics = updated;
+    // 1. 优先走 RNPN-Native 正式接口（局部行 dynamicLyric patch，或无时间轴转有时间轴/全局纠偏时走 replace）
+    let pushedViaRnp = false;
+    if (getRnpLyricsApi() && liveLyrics) {
+      if (!wasUnsynced && globalOffsetMs === 0) {
+        if (changedDynamicPatches.length === 0) {
+          pushedViaRnp = true;
+        } else {
+          pushedViaRnp = tryRnpPatch(songId, changedDynamicPatches);
+        }
+      } else {
+        pushedViaRnp = tryRnpReplace(songId, nextLyrics, false);
+      }
     }
-    if (typeof document !== "undefined") {
-      document.dispatchEvent(new CustomEvent("lyrics-updated", { detail: updated }));
-      const lbnDetail = {
+
+    if (pushedViaRnp) {
+      if (typeof window !== "undefined" && window.currentLyrics) {
+        dispatchLbnOnly(window.currentLyrics, !wasUnsynced);
+      }
+    } else {
+      const nextHash = `${songId}-lf${alignedByIndex.size}`;
+      const updated = Object.assign({}, detail, {
+        songId,
+        hash: nextHash,
         lyrics: nextLyrics,
         unsynced: false,
         amend: !wasUnsynced,
-      };
-      selfEmittedDetails.add(lbnDetail);
-      document.dispatchEvent(new CustomEvent("lbn-lyrics-updated", { detail: lbnDetail }));
+      });
+
+      selfEmittedDetails.add(updated);
+      if (typeof window !== "undefined") {
+        window.currentLyrics = updated;
+      }
+      if (typeof document !== "undefined") {
+        document.dispatchEvent(new CustomEvent("lyrics-updated", { detail: updated }));
+        dispatchLbnOnly(updated, !wasUnsynced);
+      }
     }
 
     if (typeof onMutated === "function") {
@@ -287,11 +524,8 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
     return true;
   }
 
-  function applyGeneratedLyrics(songId, lrcText, plainLines = [], hasTimestamps = false) {
-    if (disposed) return null;
-    const sid = String(songId || resolveCurrentSongId() || "0");
+  function buildGeneratedLineObjects(lrcText, plainLines = [], hasTimestamps = false) {
     let lines = [];
-
     if (hasTimestamps && lrcText) {
       const entries = parseLrcEntries(lrcText);
       for (let i = 0; i < entries.length; i++) {
@@ -301,7 +535,7 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
         lines.push({
           time: cur.time,
           duration: dur,
-          originalLyric: cur.originalLyric,
+          originalLyric: sanitizeRnpText(cur.originalLyric),
         });
       }
     }
@@ -312,20 +546,84 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
         Array.isArray(plainLines) && plainLines.length > 0
           ? plainLines
           : parsePlainLines(lrcText || "");
-      lines = rawLines.map((text, idx) => ({
-        time: idx === 0 ? 0 : 999999999,
-        duration: 0,
-        originalLyric: String(text || "").trim(),
-        unsynced: true,
-      }));
+      lines = rawLines
+        .map((text, idx) => ({
+          time: idx === 0 ? 0 : 999999999,
+          duration: 0,
+          originalLyric: sanitizeRnpText(text),
+          unsynced: true,
+        }))
+        .filter((l) => Boolean(l.originalLyric));
+    }
+    return { lines, synced };
+  }
+
+  function commitGeneratedLines(songId, lines, synced, { isStreaming = false, isPartialTail = false } = {}) {
+    if (disposed || !Array.isArray(lines) || lines.length === 0) return null;
+    const sid = String(songId || resolveCurrentSongId() || "0");
+    const liveSongId =
+      typeof getPlayingSongId === "function" ? String(getPlayingSongId() || "") : "";
+    if (isStreaming && liveSongId && liveSongId !== "0" && sid && sid !== "0" && liveSongId !== sid) {
+      return null;
     }
 
-    if (lines.length === 0) return null;
+    const cur = typeof window !== "undefined" ? window.currentLyrics : null;
+    const sameCur = isSameSongLyrics(cur, sid);
+    const hasRnp = Boolean(getRnpLyricsApi());
 
+    // 非 RNPN-Native 宿主屏蔽半句逐字中间帧，仅在完整句或终态落定时更新
+    if (isPartialTail && !hasRnp) {
+      return null;
+    }
+
+    if (hasRnp && sameCur && cur.lyrics.length === lines.length && Boolean(cur.unsynced) === !synced) {
+      const patches = [];
+      for (let i = 0; i < lines.length; i++) {
+        const nextText = sanitizeRnpText(lines[i].originalLyric);
+        if (cur.lyrics[i].originalLyric !== nextText) {
+          patches.push({ index: i, field: "originalLyric", value: nextText });
+        }
+        if (synced && cur.lyrics[i].time !== lines[i].time) {
+          patches.push({ index: i, field: "time", value: clampRnpTime(lines[i].time) });
+        }
+      }
+      if (patches.length === 0) {
+        return cur;
+      }
+      if (isPartialTail) {
+        for (let i = 0; i < patches.length; i++) {
+          enqueueCharPatch(sid, patches[i].index, patches[i].field, patches[i].value, false);
+        }
+        return cur;
+      }
+      flushCharPatches(sid);
+      if (tryRnpPatch(sid, patches)) {
+        const nextCur = typeof window !== "undefined" ? window.currentLyrics : cur;
+        dispatchLbnOnly(nextCur, true);
+        return nextCur;
+      }
+    }
+
+    if (!isPartialTail) {
+      flushCharPatches(sid);
+    }
+
+    if (hasRnp && tryRnpReplace(sid, lines, !synced)) {
+      const nextCur = typeof window !== "undefined" ? window.currentLyrics : null;
+      if (!isPartialTail && nextCur) {
+        dispatchLbnOnly(nextCur, false);
+      }
+      if (!isStreaming && typeof onMutated === "function") {
+        onMutated({ type: "generated", songId: sid, unsynced: !synced, lineCount: lines.length });
+      }
+      return nextCur;
+    }
+
+    // 首次无歌词曲目（window.rnpLyrics.version() 为 null）或非 RNPN-Native 宿主：通用全量派发
     const updated = {
       songId: sid,
-      hash: `${sid}-lfgen`,
-      lyrics: lines,
+      hash: isStreaming ? `${sid}-lfgen-s${lines.length}` : `${sid}-lfgen`,
+      lyrics: sanitizeRowsForRnp(lines, !synced),
       unsynced: !synced,
       amend: false,
     };
@@ -336,27 +634,54 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
     }
     if (typeof document !== "undefined") {
       document.dispatchEvent(new CustomEvent("lyrics-updated", { detail: updated }));
-      const lbnDetail = {
-        lyrics: lines,
-        unsynced: !synced,
-        amend: false,
-      };
-      selfEmittedDetails.add(lbnDetail);
-      document.dispatchEvent(new CustomEvent("lbn-lyrics-updated", { detail: lbnDetail }));
+      if (!isPartialTail) {
+        dispatchLbnOnly(updated, false);
+      }
     }
 
-    if (typeof onMutated === "function") {
+    if (!isStreaming && typeof onMutated === "function") {
       onMutated({ type: "generated", songId: sid, unsynced: !synced, lineCount: lines.length });
     }
     return updated;
   }
 
+  /**
+   * 生成 / 本地 ASR / LLM 润色阶段的实时流式推送入口
+   * - isPartialTail === true 时仅在 RNPN-Native + char 模式下触发逐字增量推送
+   * - isPartialTail === false 时全宿主立即触发逐句推送
+   */
+  function streamGeneratedLyrics(songId, lrcText, plainLines = [], hasTimestamps = false, opts = {}) {
+    if (disposed) return null;
+    const isPartialTail = Boolean(opts && opts.isPartialTail);
+    const granularity = resolveEffectiveGranularity(opts);
+    if (isPartialTail && granularity !== "char") {
+      return null;
+    }
+    const { lines, synced } = buildGeneratedLineObjects(lrcText, plainLines, hasTimestamps);
+    if (lines.length === 0) return null;
+    return commitGeneratedLines(songId, lines, synced, {
+      isStreaming: true,
+      isPartialTail,
+    });
+  }
+
+  function applyGeneratedLyrics(songId, lrcText, plainLines = [], hasTimestamps = false) {
+    if (disposed) return null;
+    flushCharPatches(songId);
+    const { lines, synced } = buildGeneratedLineObjects(lrcText, plainLines, hasTimestamps);
+    if (lines.length === 0) return null;
+    return commitGeneratedLines(songId, lines, synced, {
+      isStreaming: false,
+      isPartialTail: false,
+    });
+  }
+
   function restoreCachedOverlay(detail, cacheDoc, options = {}) {
     if (disposed || !detail || !Array.isArray(detail.lyrics) || !cacheDoc) return false;
     const lyrics = detail.lyrics;
-    let changed = false;
+    const patches = [];
 
-    const applyMap = (linesMap, field) => {
+    const collectField = (linesMap, field) => {
       if (!linesMap || typeof linesMap !== "object") return;
       for (let i = 0; i < lyrics.length; i++) {
         const line = lyrics[i];
@@ -364,24 +689,38 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
         if (line[field]) continue;
         const val = linesMap[String(i)];
         if (typeof val === "string" && val.trim()) {
-          line[field] = val.trim();
-          changed = true;
+          const clean = sanitizeRnpText(val);
+          if (clean) {
+            patches.push({ index: i, field, value: clean });
+          }
         }
       }
     };
 
     if (cacheDoc.translated?.lines) {
-      applyMap(cacheDoc.translated.lines, "translatedLyric");
+      collectField(cacheDoc.translated.lines, "translatedLyric");
     }
     if (cacheDoc.romanized?.lines) {
-      applyMap(cacheDoc.romanized.lines, "romanLyric");
+      collectField(cacheDoc.romanized.lines, "romanLyric");
     }
 
-    if (!changed) return false;
+    if (patches.length === 0) return false;
 
     const songId = String(options.songId || detail.songId || String(detail.hash || "").split("-")[0] || "");
     if (songId && !detail.songId) detail.songId = songId;
-    dispatchAmendEvents(detail);
+
+    if (tryRnpPatch(songId, patches)) {
+      if (typeof window !== "undefined" && window.currentLyrics) {
+        dispatchLbnOnly(window.currentLyrics, true);
+      }
+    } else {
+      for (let i = 0; i < patches.length; i++) {
+        const p = patches[i];
+        if (lyrics[p.index]) lyrics[p.index][p.field] = p.value;
+      }
+      dispatchAmendEvents(detail);
+    }
+
     if (typeof onMutated === "function") {
       onMutated({ type: "overlay-restored", songId });
     }
@@ -426,18 +765,12 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
     const snapshot = cur;
     setTimeout(() => {
       if (disposed || (typeof window !== "undefined" && window.currentLyrics !== snapshot)) return;
-      const lbnDetail = {
-        lyrics: snapshot.lyrics,
-        unsynced: Boolean(snapshot.unsynced),
-        amend: true,
-      };
-      selfEmittedDetails.add(lbnDetail);
-      document.dispatchEvent(new CustomEvent("lbn-lyrics-updated", { detail: lbnDetail }));
+      dispatchLbnOnly(snapshot, true);
     }, 0);
   }
 
   function isSelfEmitted(detail) {
-    return Boolean(detail && selfEmittedDetails.has(detail));
+    return Boolean(selfDispatchDepth > 0 || (detail && selfEmittedDetails.has(detail)));
   }
 
   function dispose() {
@@ -452,6 +785,7 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
   return {
     pushStreamDelta,
     applyAlignedWords,
+    streamGeneratedLyrics,
     applyGeneratedLyrics,
     restoreCachedOverlay,
     handleLbnLyricsUpdated,

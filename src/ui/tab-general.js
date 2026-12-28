@@ -17,6 +17,11 @@ const PROXY_MODE_OPTIONS = [
   { value: "custom", label: "custom · 自定义 HTTP/HTTPS 代理" },
 ];
 
+const STREAM_GRANULARITY_OPTIONS = [
+  { value: "line", label: "line · 逐句实时推送（全宿主通用）" },
+  { value: "char", label: "char · 逐字实时流式（RNPN-Native 专属）" },
+];
+
 function formatBytes(bytes) {
   const n = Number(bytes) || 0;
   if (n <= 0) return "0 KB";
@@ -218,8 +223,25 @@ export function createGeneralTab({
     "原生 miniaudio 支持 FLAC / MP3 / WAV / AAC / OGG、本地曲库与网易云加密 .ncm / .uc 缓存（流式解密，无需落盘）"
   );
 
+  const initGranularity =
+    generalCfg.streamGranularity || (cfg.translate && cfg.translate.streamGranularity) || "line";
+  const granularitySelect = createGlassSelect(
+    STREAM_GRANULARITY_OPTIONS,
+    initGranularity,
+    (val) => {
+      saveGeneralPatch({ streamGranularity: val });
+    },
+    { width: "260px" }
+  );
+  const rowGranularity = createRow(
+    "流式推送粒度",
+    "作用于歌词生成（LLM 听写/润色）与翻译/音译；逐字模式仅通过 RNPN-Native 正式接口（window.rnpLyrics）生效，网易云原生及其他歌词插件自动使用源替换与逐句级更新",
+    granularitySelect.el
+  );
+
   cardPerf.el.appendChild(rowThreads.el);
   cardPerf.el.appendChild(rowIdle.el);
+  cardPerf.el.appendChild(rowGranularity.el);
   cardPerf.el.appendChild(rowFormatInfo.el);
   el.appendChild(cardPerf.el);
 
@@ -430,6 +452,9 @@ export function createGeneralTab({
 
     threadsRange.setValue(latestAlign.numThreads || 2);
     idleRange.setValue(latestAlign.idleUnloadMin || 5);
+    granularitySelect.setValue(
+      latestGeneral.streamGranularity || (latestCfg.translate && latestCfg.translate.streamGranularity) || "line"
+    );
 
     proxySelect.setValue(latestProxy.mode || "system");
     proxyUrlCollapse.classList.toggle("is-hidden", latestProxy.mode !== "custom");

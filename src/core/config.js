@@ -7,6 +7,7 @@ export const DEFAULT_CONFIG = {
   v: 2,
   general: {
     enabled: true, // 插件总开关：false 时停用自动流水线、fetch 注入与手动操作
+    streamGranularity: "line", // "line" | "char"（逐字流式仅适配 RNPN-Native；其余宿主自动按逐句更新）
   },
   cache: {
     maxLyricCount: 500, // 歌词单曲分片缓存上限（0 表示无限制）
@@ -120,6 +121,15 @@ function normalizeConfig(cfg) {
 
   merged.general = isPlainObject(merged.general) ? merged.general : { enabled: true };
   merged.general.enabled = merged.general.enabled !== false;
+  // 兼容旧版保存在 translate.streamGranularity 的配置，统一收敛到 general.streamGranularity
+  const hasExplicitGeneralGran =
+    isPlainObject(cfg?.general) && ["line", "char"].includes(cfg.general.streamGranularity);
+  const rawGran = hasExplicitGeneralGran
+    ? cfg.general.streamGranularity
+    : ["line", "char"].includes(cfg?.translate?.streamGranularity)
+      ? cfg.translate.streamGranularity
+      : merged.general.streamGranularity;
+  merged.general.streamGranularity = ["line", "char"].includes(rawGran) ? rawGran : "line";
 
   merged.cache = isPlainObject(merged.cache)
     ? merged.cache
@@ -223,9 +233,7 @@ function normalizeConfig(cfg) {
     1,
     Math.round(Number(merged.translate.foreignLineThreshold) || 2)
   );
-  if (!["line", "char"].includes(merged.translate.streamGranularity)) {
-    merged.translate.streamGranularity = "line";
-  }
+  merged.translate.streamGranularity = merged.general.streamGranularity;
 
   merged.align.enabled = Boolean(merged.align.enabled);
   merged.align.preAlignNext = merged.align.preAlignNext !== false;

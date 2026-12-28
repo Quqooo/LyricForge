@@ -297,48 +297,64 @@ describe("challenger regression: track-switch race guards (applyAlignedWords & c
     sink.dispose();
   });
 
-  it("suppresses stale 40ms char lyricforge-patch after track switch or clearCharBuffer", async () => {
+  it("suppresses stale 40ms char rnpLyrics.patch after track switch or clearCharBuffer", async () => {
     let activeId = "2001";
-    const sink = createLyricSink({
-      getConfig: () => ({ translate: { streamGranularity: "char" } }),
-      getPlayingSongId: () => activeId,
-    });
-
     const patches = [];
-    globalThis.document.addEventListener("lyricforge-patch", (e) => patches.push(e.detail));
-
-    globalThis.currentLyrics = {
-      songId: "2001",
-      hash: "2001-orig",
-      lyrics: [{ time: 1000, originalLyric: "Line 0" }],
+    let rev = 1;
+    globalThis.rnpLyrics = {
+      version: () => ({ songId: activeId, revision: rev }),
+      patch: (req) => {
+        patches.push(req);
+        rev++;
+        return true;
+      },
+      replace: () => {
+        rev++;
+        return true;
+      },
     };
 
-    sink.pushStreamDelta(
-      { kind: "char", songId: "2001", lineIndex: 0, field: "translatedLyric", append: "A", fullText: "A" },
-      { granularity: "char" }
-    );
+    try {
+      const sink = createLyricSink({
+        getConfig: () => ({ general: { streamGranularity: "char" } }),
+        getPlayingSongId: () => activeId,
+      });
 
-    // Switch to 2002 before 40ms timer fires
-    activeId = "2002";
-    globalThis.currentLyrics = {
-      songId: "2002",
-      hash: "2002-orig",
-      lyrics: [{ time: 1000, originalLyric: "New Song" }],
-    };
+      globalThis.currentLyrics = {
+        songId: "2001",
+        hash: "2001-orig",
+        lyrics: [{ time: 1000, originalLyric: "Line 0" }],
+      };
 
-    await delay(70);
-    assert.equal(patches.some((p) => p.songId === "2001"), false);
+      sink.pushStreamDelta(
+        { kind: "char", songId: "2001", lineIndex: 0, field: "translatedLyric", append: "A", fullText: "A" },
+        { granularity: "char" }
+      );
 
-    // Also test explicit clearCharBuffer() while staying on same song
-    sink.pushStreamDelta(
-      { kind: "char", songId: "2002", lineIndex: 0, field: "translatedLyric", append: "B", fullText: "B" },
-      { granularity: "char" }
-    );
-    sink.clearCharBuffer();
-    await delay(70);
-    assert.equal(patches.length, 0);
+      // Switch to 2002 before 40ms timer fires
+      activeId = "2002";
+      globalThis.currentLyrics = {
+        songId: "2002",
+        hash: "2002-orig",
+        lyrics: [{ time: 1000, originalLyric: "New Song" }],
+      };
 
-    sink.dispose();
+      await delay(70);
+      assert.equal(patches.some((p) => p.songId === "2001"), false);
+
+      // Also test explicit clearCharBuffer() while staying on same song
+      sink.pushStreamDelta(
+        { kind: "char", songId: "2002", lineIndex: 0, field: "translatedLyric", append: "B", fullText: "B" },
+        { granularity: "char" }
+      );
+      sink.clearCharBuffer();
+      await delay(70);
+      assert.equal(patches.length, 0);
+
+      sink.dispose();
+    } finally {
+      delete globalThis.rnpLyrics;
+    }
   });
 });
 
