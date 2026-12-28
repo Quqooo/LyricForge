@@ -7,7 +7,7 @@
 #define _stdcall __stdcall
 #endif
 #endif
-#include "../third_party/include/onnxruntime_c_api.h"
+#include "../ort_loader.h"
 #include "../mini_json.h"
 #include "local_asr_interface.h"
 #include "nvs_engine.h"
@@ -1003,18 +1003,7 @@ private:
 
     bool EnsureOrtApi(const std::wstring& dllDir, std::string& errOut) {
         if (api_) return true;
-        std::wstring ortPath = dllDir.empty() ? L"onnxruntime.dll" : (dllDir + L"\\onnxruntime.dll");
-        hOrtDll_ = LoadLibraryW(ortPath.c_str());
-        if (!hOrtDll_) hOrtDll_ = LoadLibraryW(L"onnxruntime.dll");
-        if (!hOrtDll_) { errOut = "无法加载 onnxruntime.dll"; return false; }
-        using FnOrtGetApiBase = const OrtApiBase*(ORT_API_CALL*)();
-        auto pGetBase = reinterpret_cast<FnOrtGetApiBase>(GetProcAddress(hOrtDll_, "OrtGetApiBase"));
-        if (!pGetBase) { errOut = "onnxruntime.dll 缺少 OrtGetApiBase"; return false; }
-        const OrtApiBase* base = pGetBase();
-        api_ = base ? base->GetApi(ORT_API_VERSION) : nullptr;
-        if (!api_) api_ = base ? base->GetApi(17) : nullptr;
-        if (!api_) { errOut = "初始化 ONNX Runtime C API 失败"; return false; }
-        return true;
+        return ::aligner::OrtLoader().EnsureApi(dllDir, api_, errOut);
     }
 
     void QuerySessionNames(OrtSession* sess, std::vector<std::string>& ins, std::vector<std::string>& outs) {

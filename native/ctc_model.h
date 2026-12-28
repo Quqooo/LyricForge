@@ -6,7 +6,7 @@
 #define _stdcall __stdcall
 #endif
 #endif
-#include "third_party/include/onnxruntime_c_api.h"
+#include "ort_loader.h"
 #include "fbank.h"
 
 #include <algorithm>
@@ -226,31 +226,7 @@ private:
 
     bool EnsureOrtApi(const std::wstring& dllDir, std::string& errOut) {
         if (api_) return true;
-        std::wstring ortPath = dllDir + L"\\onnxruntime.dll";
-        hOrtDll_ = LoadLibraryW(ortPath.c_str());
-        if (!hOrtDll_) {
-            hOrtDll_ = LoadLibraryW(L"onnxruntime.dll");
-        }
-        if (!hOrtDll_) {
-            errOut = "无法加载 onnxruntime.dll（请检查插件目录）";
-            return false;
-        }
-        using FnOrtGetApiBase = const OrtApiBase*(ORT_API_CALL*)();
-        auto pGetBase = reinterpret_cast<FnOrtGetApiBase>(GetProcAddress(hOrtDll_, "OrtGetApiBase"));
-        if (!pGetBase) {
-            errOut = "onnxruntime.dll 缺少 OrtGetApiBase 导出";
-            return false;
-        }
-        const OrtApiBase* base = pGetBase();
-        api_ = base ? base->GetApi(ORT_API_VERSION) : nullptr;
-        if (!api_) {
-            api_ = base ? base->GetApi(17) : nullptr;
-        }
-        if (!api_) {
-            errOut = "无法初始化 ONNX Runtime C API";
-            return false;
-        }
-        return true;
+        return OrtLoader().EnsureApi(dllDir, api_, errOut);
     }
 
     bool LoadTokens(const std::wstring& tokensPath, std::string& errOut) {

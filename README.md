@@ -53,6 +53,7 @@
 
 插件发行包**不包含任何模型权重**，所有模型均在用户点击下载后按需从对应官方源或镜像拉取：
 
+- **ONNX Runtime 1.20.1**（~5.4 MB ZIP，解压至 `runtime\onnxruntime.dll`，MIT）：仅在下载 `SenseVoice-small`、`Silero VAD` 或 `Qwen3-ASR` 时自动按需拉取并校验 SHA-256，使用 `NLA v3` / `NVS` / 云端 LLM 无需下载，大幅缩减 `.plugin` 发行包体积。
 - **NLA v3**（~8.6 MB）：源自 `cwuom/NeriPlayer`
 - **NVS-M v1 / NVS-P v5**（~25.4 MB / ~200.6 MB）：源自 `cwuom/NeriPlayer`（**权重仅限非商业用途 / CC BY-NC-SA 4.0**）
 - **SenseVoice-small INT8**（~228 MB）：阿里 FunAudioLLM（`sherpa-onnx` 导出）
@@ -68,7 +69,7 @@
 ### 环境要求
 - Windows x64
 - Node.js >= 20
-- [MSYS2 UCRT64](https://www.msys2.org/)（安装 `mingw-w64-ucrt-x86_64-gcc` 与 `mingw-w64-ucrt-x86_64-binutils`）
+- [MSYS2 UCRT64](https://www.msys2.org/)（安装 `mingw-w64-ucrt-x86_64-gcc`、`mingw-w64-ucrt-x86_64-binutils` 与 `mingw-w64-ucrt-x86_64-zlib`）
 
 ### 构建、测试与打包
 
@@ -76,7 +77,7 @@
 # 1. 安装前端构建依赖（esbuild）
 npm install
 
-# 2. 全量构建（自动拉取并校验 Microsoft ONNX Runtime 1.20.1、编译 lyricforge_native.dll 并打包 dist/main.js）
+# 2. 全量构建（编译 lyricforge_native.dll 并打包 dist/main.js；无需预置 onnxruntime.dll）
 npm run build
 
 # 3. 运行离线单元测试

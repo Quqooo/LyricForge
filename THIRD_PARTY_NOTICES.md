@@ -24,16 +24,15 @@
 
 ---
 
-## 2. 随发行包动态链接分发的第三方运行库
+## 2. 运行时按需下载并延迟加载的第三方运行库（不随插件发行包分发）
 
 ### 2.1 Microsoft ONNX Runtime (1.20.1)
-- **来源**：[microsoft/onnxruntime](https://github.com/microsoft/onnxruntime)
-- **使用位置**：`native/third_party/include/onnxruntime_*.h` 及发行包内 `onnxruntime.dll`
-- **用途**：推理 SenseVoice-small、Silero VAD、Qwen3-ASR-0.6B 等 ONNX 模型。
+- **来源**：[microsoft/onnxruntime](https://github.com/microsoft/onnxruntime)（`onnxruntime-win-x64-1.20.1.zip`）
+- **使用位置**：仓库仅保留官方 C API 头文件（`native/third_party/include/onnxruntime_*.h`）；`onnxruntime.dll` 不内置在仓库与 `.plugin` 发行包中，仅当用户首次下载需要 ONNX 的模型（SenseVoice-small / Silero VAD / Qwen3-ASR）时自动从官方源或镜像按需拉取、解压并校验 SHA-256 至 `<BETTERNCM_PROFILE>\LyricForge\runtime\onnxruntime.dll`，首次推理时再经 `LoadLibraryW` 延迟加载。
 - **许可协议**：**MIT License**
 
-### 2.2 MinGW-w64 & GCC Runtime Libraries (`libgcc` / `libstdc++`)
-- **许可协议**：MinGW-w64 CRT（ZPL 2.1 / Public Domain / MIT）；GCC 运行时库（GPLv3 with GCC Runtime Library Exception 3.1）。
+### 2.2 MinGW-w64、GCC Runtime & zlib (`libgcc` / `libstdc++` / `libz`)
+- **许可协议**：MinGW-w64 CRT（ZPL 2.1 / Public Domain / MIT）；GCC 运行时库（GPLv3 with GCC Runtime Library Exception 3.1）；zlib（zlib License，用于原生侧解压按需下载的运行库 ZIP）。
 
 ---
 

@@ -4,9 +4,21 @@
 import { getConfig, getPaths } from "./config.js";
 import { nativeCall, nativeCallJson, checkNativeAvailable } from "./native-bridge.js";
 
+export const ONNX_RUNTIME_PROFILE = {
+  id: "onnx_runtime",
+  version: "1.20.1",
+  sha256: "4cb41e89b8bf30578e1dd95e9c40292d61974a4bfcd666409302c4f0c5aa8ce0",
+  extractEntry: "onnxruntime-win-x64-1.20.1/lib/onnxruntime.dll",
+  mirrors: {
+    github: "https://github.com/microsoft/onnxruntime/releases/download/v1.20.1/onnxruntime-win-x64-1.20.1.zip",
+    ghproxy: "https://gh-proxy.org/https://github.com/microsoft/onnxruntime/releases/download/v1.20.1/onnxruntime-win-x64-1.20.1.zip",
+  },
+};
+
 export const MODEL_PROFILES = {
   nla_v3: {
     id: "nla_v3",
+    requiresOrt: false,
     label: "NLA v3（推荐 · 歌声专精 · ~8.6 MB）",
     title: "语音对齐模型（NLA v3 · 中/粤/英/日四语 · 歌声专精）",
     desc: "直接听混音 · 20ms 精度 · 自带发声收尾与双模型核对（约 8.6 MB）",
@@ -31,6 +43,7 @@ export const MODEL_PROFILES = {
   },
   sense_voice: {
     id: "sense_voice",
+    requiresOrt: true,
     label: "SenseVoice-small INT8（通用多语 · ~228 MB）",
     title: "语音对齐模型（SenseVoice-small INT8 · 中/英/日/韩/粤）",
     desc: "ONNX Runtime 通用多语模型（约 228 MB，含韩语）",
@@ -54,6 +67,7 @@ export const MODEL_PROFILES = {
   },
   nvs_m_v1: {
     id: "nvs_m_v1",
+    requiresOrt: false,
     label: "NVS-M v1（标准档 · ~25.4 MB）",
     title: "人声分离模型（NVS-M v1 · 标准档）",
     desc: "NeriPlayer STFT 复数掩码人声分离（26,636,672 B，~25.4 MB）",
@@ -80,6 +94,7 @@ export const MODEL_PROFILES = {
   },
   nvs_p_v5: {
     id: "nvs_p_v5",
+    requiresOrt: false,
     label: "NVS-P v5（极致档 · SDR 10.90 dB · ~200.6 MB）",
     title: "人声分离模型（NVS-P v5 · 极致档）",
     desc: "NeriPlayer 高精度 F16 GGUF 人声分离（210,359,392 B，~200.6 MB）",
@@ -106,6 +121,7 @@ export const MODEL_PROFILES = {
   },
   silero_vad: {
     id: "silero_vad",
+    requiresOrt: true,
     label: "Silero VAD v5（语音端点检测 · ~2.2 MB）",
     title: "语音活动检测模型（Silero VAD v5）",
     desc: "切除纯前奏/间奏并切分人声句段（2,313,101 B，~2.2 MB）",
@@ -132,6 +148,7 @@ export const MODEL_PROFILES = {
   },
   qwen3_asr: {
     id: "qwen3_asr",
+    requiresOrt: true,
     label: "Qwen3-ASR-0.6B INT8（多语 LLM-ASR · ~987 MB）",
     title: "本地离线 ASR 模型（Qwen3-ASR-0.6B INT8）",
     desc: "16 kHz 多语高精度离线识别（conv_frontend + encoder + decoder + BPE tokenizer，约 987 MB）",
@@ -253,6 +270,41 @@ export function getMirrorKeyForProfile(profileId, cfgOverride = null) {
   return profile.mirrors[key] ? key : profile.defaultMirror;
 }
 
+export function getRuntimeDir(modelsRootOverride = "") {
+  if (modelsRootOverride) {
+    const clean = String(modelsRootOverride).replace(/\//g, "\\").replace(/\\+$/, "");
+    const idx = clean.lastIndexOf("\\");
+    if (idx > 0) return `${clean.slice(0, idx)}\\runtime`;
+  }
+  const paths = getPaths();
+  if (paths.runtimeDir) return paths.runtimeDir;
+  if (paths.forgeRoot) return `${paths.forgeRoot}\\runtime`;
+  return ".\\LyricForge\\runtime";
+}
+
+export function isOrtRuntimePresent(modelsRootOverride = "") {
+  const ortPath = `${getRuntimeDir(modelsRootOverride)}\\onnxruntime.dll`;
+  try {
+    if (typeof betterncm_native !== "undefined" && typeof betterncm_native.fs?.exists === "function") {
+      return Boolean(betterncm_native.fs.exists(ortPath));
+    }
+  } catch {}
+  return false;
+}
+
+export function buildOrtDownloadItem(mirrorKey = "ghproxy", modelsRootOverride = "") {
+  const useCnMirror = mirrorKey === "ghproxy" || mirrorKey === "hf_mirror";
+  const url = useCnMirror ? ONNX_RUNTIME_PROFILE.mirrors.ghproxy : ONNX_RUNTIME_PROFILE.mirrors.github;
+  const destPath = `${getRuntimeDir(modelsRootOverride)}\\onnxruntime.dll`;
+  return {
+    label: `onnxruntime.dll (ONNX Runtime ${ONNX_RUNTIME_PROFILE.version}, ~5.4 MB ZIP)`,
+    url,
+    destPath,
+    extractEntry: ONNX_RUNTIME_PROFILE.extractEntry,
+    sha256: ONNX_RUNTIME_PROFILE.sha256,
+  };
+}
+
 export function startProfileDownload(profileId, cfgOverride = null, modelsRootOverride = "") {
   if (!checkNativeAvailable()) return false;
   const profile = getProfileById(profileId);
@@ -261,7 +313,10 @@ export function startProfileDownload(profileId, cfgOverride = null, modelsRootOv
   const dir = getModelDirForProfile(profile.id, modelsRootOverride);
   const mirrorKey = getMirrorKeyForProfile(profile.id, cfg);
   const mirror = profile.mirrors[mirrorKey] || Object.values(profile.mirrors)[0];
-  const files = profile.files(mirror.baseUrl, dir);
+  const files = profile.files(mirror.baseUrl, dir).slice();
+  if (profile.requiresOrt && !isOrtRuntimePresent(modelsRootOverride)) {
+    files.unshift(buildOrtDownloadItem(mirrorKey, modelsRootOverride));
+  }
   const res = nativeCallJson("lyricforge.download_start", [
     JSON.stringify({ tag: profile.id, files }),
   ]);

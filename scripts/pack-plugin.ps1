@@ -30,7 +30,6 @@ $required = @(
   'main.js',
   'style.css',
   'lyricforge_native.dll',
-  'onnxruntime.dll',
   'LICENSE',
   'THIRD_PARTY_NOTICES.md'
 )
@@ -54,7 +53,7 @@ Compress-Archive -Path $filesToZip -DestinationPath $zipTmp -CompressionLevel Op
 Move-Item -LiteralPath $zipTmp -Destination $pluginPath -Force
 
 $sumPath = Join-Path $distDir 'SHA256SUMS.txt'
-$sumTargets = @($pluginName, 'lyricforge_native.dll', 'onnxruntime.dll', 'main.js')
+$sumTargets = @($pluginName, 'lyricforge_native.dll', 'main.js')
 $lines = foreach ($name in $sumTargets) {
   $h = (Get-FileHash -LiteralPath (Join-Path $distDir $name) -Algorithm SHA256).Hash.ToLowerInvariant()
   "$h  $name"

@@ -15,8 +15,7 @@ $required = @(
   'manifest.json',
   'main.js',
   'style.css',
-  'lyricforge_native.dll',
-  'onnxruntime.dll'
+  'lyricforge_native.dll'
 )
 
 foreach ($f in $required) {
@@ -54,6 +53,12 @@ foreach ($f in $required) {
   if ($verifyHash -ne $srcHash) {
     throw "哈希校验失败：$dstFile ($verifyHash != $srcHash)"
   }
+}
+
+# 清理旧版随插件目录同步的 onnxruntime.dll（现已改为运行时按需下载至 <LyricForge>\runtime\）
+$staleOrt = Join-Path $dst 'onnxruntime.dll'
+if (Test-Path -LiteralPath $staleOrt) {
+  Remove-Item -LiteralPath $staleOrt -Force -ErrorAction SilentlyContinue
 }
 
 Write-Output "SYNCED to $dst"

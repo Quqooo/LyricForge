@@ -388,15 +388,36 @@ describe("M3: core/config + core/models", () => {
     assert.equal(models.getMirrorKeyForProfile("silero_vad"), "ghproxy");
     assert.equal(models.getMirrorKeyForProfile("qwen3_asr"), "hf_mirror");
 
+    // When runtime\onnxruntime.dll is absent, downloading an ONNX model automatically prepends ORT runtime ZIP
     const dlOk = models.startProfileDownload("qwen3_asr", getConfig(), modelsRoot);
     assert.equal(dlOk, true);
     const dlCall = env.nativeCalls.find((c) => c.id === "lyricforge.download_start");
     assert.ok(dlCall);
     const dlPayload = JSON.parse(dlCall.args[0]);
     assert.equal(dlPayload.tag, "qwen3_asr");
-    assert.equal(dlPayload.files.length, 6);
+    assert.equal(dlPayload.files.length, 7);
+    assert.ok(dlPayload.files[0].destPath.endsWith("\\runtime\\onnxruntime.dll"));
+    assert.equal(dlPayload.files[0].extractEntry, models.ONNX_RUNTIME_PROFILE.extractEntry);
+    assert.equal(dlPayload.files[0].sha256, models.ONNX_RUNTIME_PROFILE.sha256);
     assert.ok(dlPayload.files.some((f) => f.destPath.endsWith("\\qwen3-asr-0.6b\\decoder.int8.onnx")));
     assert.ok(dlPayload.files.some((f) => f.destPath.endsWith("\\qwen3-asr-0.6b\\tokenizer\\vocab.json")));
+
+    // Non-ORT models (e.g., nvs_m_v1) never prepend onnxruntime.dll
+    const nvsDlOk = models.startProfileDownload("nvs_m_v1", getConfig(), modelsRoot);
+    assert.equal(nvsDlOk, true);
+    const nvsDlCall = env.nativeCalls.filter((c) => c.id === "lyricforge.download_start").pop();
+    const nvsDlPayload = JSON.parse(nvsDlCall.args[0]);
+    assert.equal(nvsDlPayload.files.length, 1);
+
+    // Once runtime\onnxruntime.dll exists, ONNX models skip ORT download (only 6 files)
+    const rtDir = path.join(path.dirname(modelsRoot), "runtime");
+    fs.mkdirSync(rtDir, { recursive: true });
+    fs.writeFileSync(path.join(rtDir, "onnxruntime.dll"), "stub-ort", "utf8");
+    const dlOk2 = models.startProfileDownload("qwen3_asr", getConfig(), modelsRoot);
+    assert.equal(dlOk2, true);
+    const dlCall2 = env.nativeCalls.filter((c) => c.id === "lyricforge.download_start").pop();
+    const dlPayload2 = JSON.parse(dlCall2.args[0]);
+    assert.equal(dlPayload2.files.length, 6);
 
     // Seed dummy NVS file and verify deleteProfileFiles calls lyricforge.unload BEFORE removing file
     const nvsDir = path.join(modelsRoot, "nvs");

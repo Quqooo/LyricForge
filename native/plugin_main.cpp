@@ -94,8 +94,16 @@ std::vector<DownloadTaskItem> ParseDownloadItems(const JsonValue& root) {
         std::string url = elem.GetString("url", "");
         std::string dest = elem.GetString("destPath", "");
         std::string label = elem.GetString("label", "model");
+        std::string extractEntry = elem.GetString("extractEntry", "");
+        std::string sha256 = elem.GetString("sha256", "");
         if (!url.empty() && !dest.empty()) {
-            items.push_back({Utf8ToWide(url), Utf8ToWide(dest), std::move(label)});
+            DownloadTaskItem item;
+            item.url = Utf8ToWide(url);
+            item.destPath = Utf8ToWide(dest);
+            item.label = std::move(label);
+            item.extractEntry = std::move(extractEntry);
+            item.expectedSha256 = std::move(sha256);
+            items.push_back(std::move(item));
         }
     }
     return items;
@@ -113,7 +121,10 @@ struct TrackJob {
 
 class AlignEngine {
 public:
-    void SetDllDir(const std::wstring& dir) { dllDir_ = dir; }
+    void SetDllDir(const std::wstring& dir) {
+        dllDir_ = dir;
+        OrtLoader().SetDllDir(dir);
+    }
 
     void Start() {
         std::lock_guard<std::mutex> lk(mu_);
@@ -301,8 +312,16 @@ public:
         bool qwenReady = lyricforge::local_asr::Qwen3AsrEngine::IsFilesPresent(qwenDir);
         bool qwenLoaded = localAsr.IsQwen3Loaded();
 
+        std::wstring derivedRuntimeDir;
+        if (!modelsRoot.empty()) {
+            std::wstring forgeRoot = ParentDir(modelsRoot);
+            if (!forgeRoot.empty()) derivedRuntimeDir = forgeRoot + L"\\runtime";
+        }
+        bool ortReady = OrtLoader().IsRuntimePresent(derivedRuntimeDir);
+        bool ortLoaded = OrtLoader().IsLoaded();
+
         bool isNla = (modelType_ == "nla_v3");
-        bool ready = isNla ? nlaReady : IsModelFilesPresent(modelDir_);
+        bool ready = isNla ? nlaReady : (IsModelFilesPresent(modelDir_) && ortReady);
         bool loaded = isNla ? nlaLoaded : model_.IsLoaded();
         std::string activeTag = dl.active ? downloadTag_ : "";
 
@@ -317,6 +336,7 @@ public:
             << ",\"lastError\":\"" << JsonEscape(lastError_) << "\""
             << ",\"httpActiveCount\":" << httpActiveCount
             << ",\"models\":{"
+            << "\"onnx_runtime\":{\"ready\":" << (ortReady ? "true" : "false") << ",\"loaded\":" << (ortLoaded ? "true" : "false") << "},"
             << "\"nla_v3\":{\"ready\":" << (nlaReady ? "true" : "false") << ",\"loaded\":" << (nlaLoaded ? "true" : "false") << "},"
             << "\"sense_voice\":{\"ready\":" << (svReady ? "true" : "false") << ",\"loaded\":" << (svLoaded ? "true" : "false") << "},"
             << "\"nvs_m_v1\":{\"ready\":" << (nvsMReady ? "true" : "false") << ",\"loaded\":" << (nvsMLoaded ? "true" : "false") << "},"
@@ -768,6 +788,15 @@ char* ApiConfigure(void** args) {
     int threads = root.GetInt("numThreads", 2);
     int idleSec = root.GetInt("idleUnloadSec", 300);
     eng.Configure(modelType, modelDir, threads, idleSec);
+
+    std::wstring explicitRuntimeDir = Utf8ToWide(root.GetString("runtimeDir", ""));
+    if (!explicitRuntimeDir.empty()) {
+        OrtLoader().SetRuntimeDir(explicitRuntimeDir);
+    } else if (!modelDir.empty()) {
+        std::wstring mRoot = AlignEngine::ParentDir(modelDir);
+        std::wstring fRoot = AlignEngine::ParentDir(mRoot);
+        if (!fRoot.empty()) OrtLoader().SetRuntimeDir(fRoot + L"\\runtime");
+    }
 
     // 合并保留语义：仅在请求显式包含 M3 字段时更新，避免部分字段调用覆盖已有 M3 路径
     std::wstring nvsDir, vadPath, svDir, qwenAsrDir;
