@@ -231,13 +231,13 @@ export function findPlayheadLineIndex(lyrics, nowMs) {
 export function readNcmCacheContiguousSize(ucPath, fileSize) {
   try {
     const idxPath = ucPath.replace(/\.uc!?$/i, ".idx");
-    if (idxPath === ucPath) return { size: fileSize, complete: true };
+    if (idxPath === ucPath) return { size: fileSize, complete: true, hasIdx: false };
     const raw =
       typeof betterncm_native !== "undefined" ? betterncm_native.fs?.readFileText?.(idxPath) : "";
-    if (!raw) return { size: fileSize, complete: true };
+    if (!raw) return { size: fileSize, complete: true, hasIdx: false };
     const parsed = JSON.parse(raw);
     const zones = Array.isArray(parsed?.zone) ? parsed.zone : null;
-    if (!zones || zones.length === 0) return { size: 0, complete: false };
+    if (!zones || zones.length === 0) return { size: 0, complete: false, hasIdx: true };
     const ranges = [];
     for (let i = 0; i < zones.length; i++) {
       const parts = String(zones[i] || "").trim().split(/\s+/);
@@ -246,9 +246,9 @@ export function readNcmCacheContiguousSize(ucPath, fileSize) {
       const e = Number(parts[1]);
       if (Number.isFinite(s) && Number.isFinite(e) && e >= s) ranges.push([s, e]);
     }
-    if (!ranges.length) return { size: 0, complete: false };
+    if (!ranges.length) return { size: 0, complete: false, hasIdx: true };
     ranges.sort((a, b) => a[0] - b[0]);
-    if (ranges[0][0] !== 0) return { size: 0, complete: false };
+    if (ranges[0][0] !== 0) return { size: 0, complete: false, hasIdx: true };
     let mergedEnd = ranges[0][1];
     for (let i = 1; i < ranges.length; i++) {
       if (ranges[i][0] <= mergedEnd + 1) {
@@ -260,9 +260,9 @@ export function readNcmCacheContiguousSize(ucPath, fileSize) {
     const prefix = Math.min(fileSize, mergedEnd + 1);
     const declared = Number(parsed?.size) || fileSize;
     const target = Math.max(fileSize, declared);
-    return { size: prefix, complete: target > 0 && prefix >= target };
+    return { size: prefix, complete: target > 0 && prefix >= target, hasIdx: true };
   } catch {
-    return { size: fileSize, complete: true };
+    return { size: fileSize, complete: true, hasIdx: false };
   }
 }
 
@@ -284,7 +284,7 @@ export function findBestCacheAudio(songId, cacheDirOverride = "") {
       const fileSize = Number(props?.size) || 0;
       const info = readNcmCacheContiguousSize(f, fileSize);
       if (!best || info.size > best.size) {
-        best = { path: f, size: info.size, fileSize, complete: info.complete };
+        best = { path: f, size: info.size, fileSize, complete: info.complete, hasIdx: info.hasIdx };
       }
     }
     return best;

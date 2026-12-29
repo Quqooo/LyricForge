@@ -179,6 +179,8 @@ public:
         playheadIdx_ = (std::max)(0, playheadIdx);
         alignedLineIndices_.clear();
         pendingResults_.clear();
+        lastPartialAudio_ = false;
+        lastAudioDurMs_ = 0;
         lastError_.clear();
         cv_.notify_all();
         return gen;
@@ -196,6 +198,8 @@ public:
         hasJob_ = false;
         job_ = TrackJob{};
         pendingResults_.clear();
+        lastPartialAudio_ = false;
+        lastAudioDurMs_ = 0;
         cv_.notify_all();
     }
 
@@ -230,6 +234,8 @@ public:
             << ",\"done\":" << (hasJob_ && alignedLineIndices_.size() >= job_.lines.size() ? "true" : "false")
             << ",\"alignedCount\":" << alignedLineIndices_.size()
             << ",\"totalCount\":" << job_.lines.size()
+            << ",\"partialAudio\":" << (lastPartialAudio_ ? "true" : "false")
+            << ",\"audioDurMs\":" << lastAudioDurMs_
             << ",\"lines\":[";
         for (size_t i = 0; i < pendingResults_.size(); ++i) {
             if (i > 0) oss << ',';
@@ -399,6 +405,8 @@ private:
     TrackJob job_;
     std::unordered_set<int> alignedLineIndices_;
     std::vector<LyricLineResult> pendingResults_;
+    bool lastPartialAudio_ = false;
+    int lastAudioDurMs_ = 0;
     std::string lastError_;
 
     CtcAcousticModel model_;
@@ -546,15 +554,30 @@ private:
                     continue;
                 }
                 decodedGen = curGen;
+                const int decodedDurMs = static_cast<int>(pcm.size() * 1000ULL / SenseVoiceFbank::kSampleRate);
+                int maxLineStartMs = 0;
+                for (const auto& l : curJob.lines) {
+                    if (l.startMs > maxLineStartMs) maxLineStartMs = l.startMs;
+                }
+                const bool decodedPartial = (!curJob.unsynced && decodedDurMs + 500 < maxLineStartMs);
+                {
+                    std::lock_guard<std::mutex> lk(mu_);
+                    if (generation_ == curGen) {
+                        lastAudioDurMs_ = decodedDurMs;
+                        lastPartialAudio_ = decodedPartial;
+                    }
+                }
             }
 
             // 2.5 NLA v3 路径：一次性整首推理 + 双模型核对 + 确定性 DP 求解
             if (useNla) {
                 std::vector<LyricLineResult> outAll;
                 std::string err;
-                if (nlaEngine_.AlignWholeSong(curJob.songId, pcm, curJob.lines, !curJob.unsynced, outAll, err, curThreads)) {
+                bool partialAudio = false;
+                if (nlaEngine_.AlignWholeSong(curJob.songId, pcm, curJob.lines, !curJob.unsynced, outAll, err, curThreads, &partialAudio)) {
                     std::lock_guard<std::mutex> lk(mu_);
                     if (generation_ == curGen) {
+                        lastPartialAudio_ = partialAudio;
                         for (auto& r : outAll) {
                             alignedLineIndices_.insert(r.index);
                             pendingResults_.push_back(std::move(r));

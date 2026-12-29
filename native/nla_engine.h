@@ -79,9 +79,11 @@ public:
         bool hasLineTimes,
         std::vector<LyricLineResult>& outResults,
         std::string& errOut,
-        int numThreads = 2) {
+        int numThreads = 2,
+        bool* outPartialAudio = nullptr) {
 
         outResults.clear();
+        if (outPartialAudio) *outPartialAudio = false;
         if (!IsLoaded()) { errOut = "NLA 模型未加载"; return false; }
         if (pcm16k.empty() || lines.empty()) { errOut = "音频或歌词为空"; return false; }
 
@@ -101,6 +103,7 @@ public:
             if (l.startMs > maxLineStartMs) maxLineStartMs = l.startMs;
         }
         const bool isPartialAudio = hasLineTimes && (audioDurMs + 500 < maxLineStartMs);
+        if (outPartialAudio) *outPartialAudio = isPartialAudio;
 
         // 1. 构建每行 UTF-16 文本与显示单元切分
         struct LineUnits {
@@ -304,7 +307,12 @@ public:
                     keptAsides.push_back(isAside);
                     keptSyms.push_back(std::move(clean));
                 }
-                if (keptOrig.empty() || regularCount == 0) continue;
+                if (keptOrig.empty()) continue;
+                // 若整行均位于括号内（如整行和声 "(Remember.)" 或跨行括号首句 "(I will see your eyes,"），
+                // 将该行全部单元降级为常规单元参与对齐，避免整行被 NLA 跳过
+                if (regularCount == 0) {
+                    std::fill(keptAsides.begin(), keptAsides.end(), static_cast<uint8_t>(0));
+                }
 
                 for (size_t k = 0; k < keptSyms.size(); ++k) {
                     for (int sym : keptSyms[k]) ml.lyr.symbols.push_back(sym);

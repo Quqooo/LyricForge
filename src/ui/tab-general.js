@@ -235,7 +235,7 @@ export function createGeneralTab({
   );
   const rowGranularity = createRow(
     "流式推送粒度",
-    "作用于歌词生成（LLM 听写/润色）与翻译/音译；逐字模式仅通过 RNPN-Native 正式接口（window.rnpLyrics）生效，网易云原生及其他歌词插件自动使用源替换与逐句级更新",
+    "作用于歌词生成（LLM 听写/润色）与翻译/音译；逐字模式仅通过 RNPN-Native 统一接口（window.RNPN.lyrics）生效，网易云原生及其他歌词插件自动使用源替换与逐句级更新",
     granularitySelect.el
   );
 

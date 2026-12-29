@@ -297,20 +297,33 @@ describe("challenger regression: track-switch race guards (applyAlignedWords & c
     sink.dispose();
   });
 
-  it("suppresses stale 40ms char rnpLyrics.patch after track switch or clearCharBuffer", async () => {
+  it("suppresses stale 40ms char RNPN.lyrics.patch after track switch or clearCharBuffer", async () => {
     let activeId = "2001";
     const patches = [];
     let rev = 1;
-    globalThis.rnpLyrics = {
-      version: () => ({ songId: activeId, revision: rev }),
-      patch: (req) => {
-        patches.push(req);
-        rev++;
-        return true;
-      },
-      replace: () => {
-        rev++;
-        return true;
+    globalThis.RNPN = {
+      apiVersion: 1,
+      lyrics: {
+        snapshot: () =>
+          globalThis.currentLyrics
+            ? {
+                songId: activeId,
+                revision: rev,
+                structure: 1,
+                trackToken: `tok.${activeId}`,
+                unsynced: false,
+                rows: globalThis.currentLyrics.lyrics.map((l, i) => Object.assign({}, l, { rowId: `1.${i}` })),
+              }
+            : null,
+        patch: (req) => {
+          patches.push(req);
+          rev++;
+          return { requestId: `r:${rev}`, accepted: true, revision: rev, applied: Promise.resolve("applied") };
+        },
+        replace: () => {
+          rev++;
+          return { requestId: `r:${rev}`, accepted: true, revision: rev, applied: Promise.resolve("applied") };
+        },
       },
     };
 
@@ -353,7 +366,7 @@ describe("challenger regression: track-switch race guards (applyAlignedWords & c
 
       sink.dispose();
     } finally {
-      delete globalThis.rnpLyrics;
+      delete globalThis.RNPN;
     }
   });
 });

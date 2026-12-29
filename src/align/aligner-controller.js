@@ -225,13 +225,13 @@ export function detectGlobalLrcOffsetMs(lyrics, alignedByIndex, options = {}) {
 export function readNcmCacheContiguousSize(ucPath, fileSize) {
   try {
     const idxPath = ucPath.replace(/\.uc!?$/i, ".idx");
-    if (idxPath === ucPath) return { size: fileSize, complete: true };
+    if (idxPath === ucPath) return { size: fileSize, complete: true, hasIdx: false };
     const raw =
       typeof betterncm_native !== "undefined" ? betterncm_native?.fs?.readFileText?.(idxPath) : "";
-    if (!raw) return { size: fileSize, complete: true };
+    if (!raw) return { size: fileSize, complete: true, hasIdx: false };
     const parsed = JSON.parse(raw);
     const zones = Array.isArray(parsed?.zone) ? parsed.zone : null;
-    if (!zones || zones.length === 0) return { size: 0, complete: false };
+    if (!zones || zones.length === 0) return { size: 0, complete: false, hasIdx: true };
     const ranges = [];
     for (const item of zones) {
       const parts = String(item || "").trim().split(/\s+/);
@@ -240,9 +240,9 @@ export function readNcmCacheContiguousSize(ucPath, fileSize) {
       const e = Number(parts[1]);
       if (Number.isFinite(s) && Number.isFinite(e) && e >= s) ranges.push([s, e]);
     }
-    if (!ranges.length) return { size: 0, complete: false };
+    if (!ranges.length) return { size: 0, complete: false, hasIdx: true };
     ranges.sort((a, b) => a[0] - b[0]);
-    if (ranges[0][0] !== 0) return { size: 0, complete: false };
+    if (ranges[0][0] !== 0) return { size: 0, complete: false, hasIdx: true };
     let mergedEnd = ranges[0][1];
     for (let i = 1; i < ranges.length; i++) {
       if (ranges[i][0] <= mergedEnd + 1) {
@@ -254,9 +254,9 @@ export function readNcmCacheContiguousSize(ucPath, fileSize) {
     const prefix = Math.min(fileSize, mergedEnd + 1);
     const declared = Number(parsed?.size) || fileSize;
     const target = Math.max(fileSize, declared);
-    return { size: prefix, complete: target > 0 && prefix >= target };
+    return { size: prefix, complete: target > 0 && prefix >= target, hasIdx: true };
   } catch {
-    return { size: fileSize, complete: true };
+    return { size: fileSize, complete: true, hasIdx: false };
   }
 }
 
@@ -435,9 +435,9 @@ export function createAlignController({ getConfig, nativeBridge, cache, sink, pa
           if (!name.endsWith(".uc") && !name.endsWith(".uc!")) continue;
           const props = betterncm_native?.fs?.getProperties?.(f);
           const fileSize = Number(props?.size) || 0;
-          const { size, complete } = readNcmCacheContiguousSize(f, fileSize);
+          const { size, complete, hasIdx } = readNcmCacheContiguousSize(f, fileSize);
           if (!best || size > best.size) {
-            best = { path: f, size, fileSize, complete };
+            best = { path: f, size, fileSize, complete, hasIdx };
           }
         }
         if (best) return best;
@@ -452,10 +452,10 @@ export function createAlignController({ getConfig, nativeBridge, cache, sink, pa
         const props = betterncm_native?.fs?.getProperties?.(nativePath);
         const fileSize = Number(props?.size) || 0;
         const isUc = /\.uc!?$/i.test(nativePath);
-        const { size, complete } = isUc
+        const { size, complete, hasIdx } = isUc
           ? readNcmCacheContiguousSize(nativePath, fileSize)
-          : { size: fileSize, complete: fileSize > 0 };
-        return { path: nativePath, size, fileSize, complete };
+          : { size: fileSize, complete: fileSize > 0, hasIdx: false };
+        return { path: nativePath, size, fileSize, complete, hasIdx };
       }
       return null;
     } catch {
@@ -676,11 +676,15 @@ export function createAlignController({ getConfig, nativeBridge, cache, sink, pa
     let ticks = 0;
     let lastSeenSize = baselineSize;
     let stableTicks = 0;
-    const maxTicks = isUpgradeRetry ? 180 : 45;
-    const intervalMs = isUpgradeRetry ? 2000 : 1000;
+    let noGrowthTicks = 0;
+    const isInitialZeroUpgrade = isUpgradeRetry && activeAlignedMap.size === 0;
+    const maxTicks = isUpgradeRetry ? (isInitialZeroUpgrade ? 45 : 180) : 45;
+    const intervalMs = isUpgradeRetry ? (isInitialZeroUpgrade ? 1000 : 2000) : 1000;
 
     if (!isUpgradeRetry) {
       emitAlignState({ songId: expectedSongId, state: "running", hint: "正在等待音频缓存就绪..." });
+    } else if (isInitialZeroUpgrade) {
+      emitAlignState({ songId: expectedSongId, state: "running", hint: "音频缓冲中，等待足够片段后自动对齐..." });
     }
 
     cacheWaitTimer = setInterval(function () {
@@ -734,6 +738,7 @@ export function createAlignController({ getConfig, nativeBridge, cache, sink, pa
         }
       } else {
         if (curSize > baselineSize + 262144) {
+          noGrowthTicks = 0;
           if (curSize === lastSeenSize) stableTicks++;
           else stableTicks = 0;
           lastSeenSize = curSize;
@@ -752,10 +757,13 @@ export function createAlignController({ getConfig, nativeBridge, cache, sink, pa
             }
             return;
           }
+        } else if (isInitialZeroUpgrade) {
+          noGrowthTicks++;
         }
       }
 
-      if (ticks >= maxTicks) {
+      const stalledOnEmpty = isInitialZeroUpgrade && noGrowthTicks >= 20;
+      if (ticks >= maxTicks || stalledOnEmpty) {
         stopCacheWait();
         restoreNativeProfileIfNeeded();
         if (!isUpgradeRetry) {
@@ -773,10 +781,21 @@ export function createAlignController({ getConfig, nativeBridge, cache, sink, pa
               audioSize: activeSubmittedCacheSize,
             }).catch(() => {});
           }
+          if (activeAlignedMap.size === 0) {
+            emitAlignState({
+              songId: expectedSongId,
+              state: "error",
+              error: "对齐未产出有效词时间轴",
+              hint: "",
+              alignedCount: 0,
+              totalCount: total,
+            });
+          }
           resolvePendingRun({
             ok: activeAlignedMap.size > 0,
             alignedCount: activeAlignedMap.size,
             partial: isPartial,
+            reason: activeAlignedMap.size > 0 ? "" : "对齐未产出有效词时间轴",
           });
           preAligner.schedulePreAlignNext(3000);
         }
@@ -822,9 +841,9 @@ export function createAlignController({ getConfig, nativeBridge, cache, sink, pa
       const hasRnpPatchApi =
         typeof window !== "undefined" &&
         Boolean(
-          window.rnpLyrics &&
-            typeof window.rnpLyrics.version === "function" &&
-            typeof window.rnpLyrics.patch === "function"
+          window.RNPN?.lyrics &&
+            typeof window.RNPN.lyrics.snapshot === "function" &&
+            typeof window.RNPN.lyrics.patch === "function"
         );
       if (hasNewLines && (!activeAppliedOnce || nearPlayhead || res.done || (hasRnpPatchApi && !activeLinesRef?.unsynced))) {
         activeAppliedOnce = true;
@@ -858,7 +877,21 @@ export function createAlignController({ getConfig, nativeBridge, cache, sink, pa
       if (res.done) {
         stopPolling();
         const cacheSnap = !activeLocalAudioPath ? findBestCacheAudio(activeSongId) : null;
-        const cacheIncomplete = Boolean(cacheSnap && !cacheSnap.complete);
+        const nativePartialAudio = Boolean(res.partialAudio);
+        const cacheGrewSinceSubmit = Boolean(
+          cacheSnap && cacheSnap.size > activeSubmittedCacheSize + 65536
+        );
+        // 网易云 3.x 流式下载 .uc 期间通常尚未落盘 .idx，此时不可将无 .idx 误判为完整缓存；
+        // 若 Native 报告解码音频短于歌词末句，或缓存已增长 / 无 .idx 且未产出有效词，则继续等待缓存补算
+        const missingIdxIncomplete = Boolean(
+          cacheSnap &&
+            cacheSnap.hasIdx === false &&
+            activeFallbackCount > 0 &&
+            (nativePartialAudio || activeAlignedMap.size === 0 || cacheGrewSinceSubmit)
+        );
+        const cacheIncomplete = Boolean(
+          (cacheSnap && !cacheSnap.complete) || nativePartialAudio || missingIdxIncomplete
+        );
 
         if (
           (cacheIncomplete || (!cacheSnap && activeFallbackCount > 0)) &&

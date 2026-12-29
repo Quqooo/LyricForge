@@ -610,10 +610,12 @@ describe("sink/lyric-sink", () => {
     sink.dispose();
   });
 
-  it("char mode throttles and merges patches within 40ms via window.rnpLyrics.patch", async () => {
+  it("char mode throttles and merges patches within 40ms via window.RNPN.lyrics.patch", async () => {
     const patches = [];
     const lbnEvents = [];
     let rev = 1;
+    const structure = 1;
+    const trackToken = "tok.300";
     globalThis.document.addEventListener("lbn-lyrics-updated", (e) => lbnEvents.push(e.detail));
 
     globalThis.currentLyrics = {
@@ -623,24 +625,39 @@ describe("sink/lyric-sink", () => {
       lyrics: [{ time: 1000, originalLyric: "Hello" }],
     };
 
-    globalThis.rnpLyrics = {
-      version: () => ({ songId: "300", revision: rev }),
-      patch: (req) => {
-        if (req.revision !== rev) return false;
-        patches.push(req);
-        const rows = globalThis.currentLyrics.lyrics.slice();
-        for (const p of req.patches) {
-          rows[p.index] = Object.assign({}, rows[p.index], { [p.field]: p.value });
-        }
-        rev++;
-        globalThis.currentLyrics = Object.assign({}, globalThis.currentLyrics, {
-          lyrics: rows,
-          amend: true,
-        });
-        globalThis.document.dispatchEvent(new CustomEvent("lyrics-updated", { detail: globalThis.currentLyrics }));
-        return true;
+    const snapshot = () => ({
+      songId: "300",
+      revision: rev,
+      structure,
+      trackToken,
+      unsynced: Boolean(globalThis.currentLyrics?.unsynced),
+      rows: (globalThis.currentLyrics?.lyrics || []).map((l, i) => Object.assign({}, l, { rowId: `${structure}.${i}` })),
+    });
+
+    globalThis.RNPN = {
+      apiVersion: 1,
+      lyrics: {
+        snapshot,
+        patch: (req) => {
+          if (req.revision !== rev || req.structure !== structure || req.trackToken !== trackToken) {
+            return { requestId: "r:bad", accepted: false, revision: rev, reason: "stale", applied: Promise.resolve("stale") };
+          }
+          patches.push(req);
+          const rows = globalThis.currentLyrics.lyrics.slice();
+          for (const edit of req.edits) {
+            const idx = Number(String(edit.rowId).split(".")[1]);
+            rows[idx] = Object.assign({}, rows[idx], { [edit.field]: edit.value });
+          }
+          rev++;
+          globalThis.currentLyrics = Object.assign({}, globalThis.currentLyrics, {
+            lyrics: rows,
+            amend: true,
+          });
+          globalThis.document.dispatchEvent(new CustomEvent("lyrics-updated", { detail: globalThis.currentLyrics }));
+          return { requestId: `r:${rev}`, accepted: true, revision: rev, applied: Promise.resolve("applied") };
+        },
+        replace: () => ({ requestId: `r:${rev}`, accepted: true, revision: rev, applied: Promise.resolve("applied") }),
       },
-      replace: () => true,
     };
 
     try {
@@ -667,11 +684,11 @@ describe("sink/lyric-sink", () => {
       });
 
       await delay(70);
-      assert.equal(patches.length, 1, "consecutive char deltas within 40ms should coalesce into 1 rnpLyrics.patch call");
+      assert.equal(patches.length, 1, "consecutive char deltas within 40ms should coalesce into 1 RNPN.lyrics.patch call");
       assert.equal(patches[0].songId, "300");
-      assert.equal(patches[0].patches[0].index, 0);
-      assert.equal(patches[0].patches[0].field, "translatedLyric");
-      assert.equal(patches[0].patches[0].value, "你好");
+      assert.equal(patches[0].edits[0].rowId, "1.0");
+      assert.equal(patches[0].edits[0].field, "translatedLyric");
+      assert.equal(patches[0].edits[0].value, "你好");
       assert.equal(lbnEvents.length, 0, "partial char delta must not spam lbn-lyrics-updated");
 
       sink.pushStreamDelta({
@@ -687,7 +704,7 @@ describe("sink/lyric-sink", () => {
 
       sink.dispose();
     } finally {
-      delete globalThis.rnpLyrics;
+      delete globalThis.RNPN;
     }
   });
 
@@ -744,14 +761,27 @@ describe("sink/lyric-sink", () => {
     let playingSongId = "300";
     const patches = [];
     let rev = 1;
-    globalThis.rnpLyrics = {
-      version: () => (globalThis.currentLyrics ? { songId: playingSongId, revision: rev } : null),
-      patch: (req) => {
-        patches.push(req);
-        rev++;
-        return true;
+    globalThis.RNPN = {
+      apiVersion: 1,
+      lyrics: {
+        snapshot: () =>
+          globalThis.currentLyrics
+            ? {
+                songId: playingSongId,
+                revision: rev,
+                structure: 1,
+                trackToken: `tok.${playingSongId}`,
+                unsynced: false,
+                rows: globalThis.currentLyrics.lyrics.map((l, i) => Object.assign({}, l, { rowId: `1.${i}` })),
+              }
+            : null,
+        patch: (req) => {
+          patches.push(req);
+          rev++;
+          return { requestId: `r:${rev}`, accepted: true, revision: rev, applied: Promise.resolve("applied") };
+        },
+        replace: () => ({ requestId: `r:${rev}`, accepted: true, revision: rev, applied: Promise.resolve("applied") }),
       },
-      replace: () => true,
     };
 
     try {
@@ -781,11 +811,11 @@ describe("sink/lyric-sink", () => {
       globalThis.currentLyrics = null;
 
       await delay(70);
-      assert.equal(patches.length, 0, "stale rnpLyrics.patch must not be invoked after track switch");
+      assert.equal(patches.length, 0, "stale RNPN.lyrics.patch must not be invoked after track switch");
 
       sink.dispose();
     } finally {
-      delete globalThis.rnpLyrics;
+      delete globalThis.RNPN;
     }
   });
 });

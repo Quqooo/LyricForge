@@ -1,6 +1,6 @@
 // LyricSink 推送层：
-// - 正式接入 RNPN-Native 通用接口 window.rnpLyrics ({ version, patch, replace })
-// - char 模式（逐字级流式增量）：仅在检测到 window.rnpLyrics 时启用，40ms 节流合并后调用 rnpLyrics.patch；
+// - 正式接入 RNPN-Native 统一接口 window.RNPN.lyrics ({ snapshot, patch, replace, preview })
+// - char 模式（逐字级流式增量）：仅在检测到 window.RNPN.lyrics 时启用，40ms 节流合并后调用 patch；
 //   对于网易云原生与其他歌词显示插件（如 LyricBarNext），始终保持通用源替换与逐句级更新（仅在行定稿时派发）
 // - line 模式（默认）：全宿主通用，每完成一句或一批对齐结果即刻原地增量更新
 // - applyAlignedWords：合并对齐结果时必须保留最新的 translatedLyric / romanLyric，优先走局部行 dynamicLyric patch
@@ -21,10 +21,10 @@ const MAX_RNP_TIME = 2147483647;
 
 export function getRnpLyricsApi() {
   if (typeof window === "undefined") return null;
-  const api = window.rnpLyrics;
+  const api = window.RNPN?.lyrics;
   if (
     api &&
-    typeof api.version === "function" &&
+    typeof api.snapshot === "function" &&
     typeof api.patch === "function" &&
     typeof api.replace === "function"
   ) {
@@ -141,7 +141,7 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
     return raw === "char" ? "char" : "line";
   }
 
-  // 逐字级流式更新仅适配 RNPN-Native（window.rnpLyrics）；其余宿主自动保持逐句级更新
+  // 逐字级流式更新仅适配 RNPN-Native（window.RNPN.lyrics）；其余宿主自动保持逐句级更新
   function resolveEffectiveGranularity(opts = {}) {
     const configured = resolveConfiguredGranularity(opts);
     if (configured === "char" && getRnpLyricsApi()) {
@@ -182,19 +182,32 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
   function tryRnpPatch(songId, patches) {
     const api = getRnpLyricsApi();
     if (!api || !Array.isArray(patches) || patches.length === 0) return false;
-    const ver = api.version();
-    if (!ver || !ver.songId) return false;
-    if (songId && String(ver.songId) !== String(songId)) return false;
+
+    const sheet = api.snapshot();
+    if (!sheet || !sheet.songId || !Array.isArray(sheet.rows)) return false;
+    if (songId && String(sheet.songId) !== String(songId)) return false;
+
+    const edits = [];
+    for (let i = 0; i < patches.length; i++) {
+      const p = patches[i];
+      const row = sheet.rows[p.index];
+      if (!row || typeof row.rowId !== "string") return false;
+      const edit = { rowId: row.rowId, field: p.field, value: p.value };
+      if (p.wordIndex != null) edit.wordIndex = p.wordIndex;
+      edits.push(edit);
+    }
+    if (edits.length === 0) return false;
 
     selfDispatchDepth++;
     try {
-      const ok = Boolean(
-        api.patch({
-          songId: ver.songId,
-          revision: ver.revision,
-          patches,
-        })
-      );
+      const receipt = api.patch({
+        songId: sheet.songId,
+        revision: sheet.revision,
+        structure: sheet.structure,
+        trackToken: sheet.trackToken,
+        edits,
+      });
+      const ok = Boolean(receipt && receipt.accepted);
       if (ok && typeof window !== "undefined" && window.currentLyrics) {
         selfEmittedDetails.add(window.currentLyrics);
       }
@@ -209,23 +222,25 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
   function tryRnpReplace(songId, rows, unsynced) {
     const api = getRnpLyricsApi();
     if (!api || !Array.isArray(rows) || rows.length === 0) return false;
-    const ver = api.version();
-    if (!ver || !ver.songId) return false;
-    if (songId && String(ver.songId) !== String(songId)) return false;
 
     const cleanRows = sanitizeRowsForRnp(rows, Boolean(unsynced));
     if (cleanRows.length === 0) return false;
 
+    const sheet = api.snapshot();
+    if (!sheet || !sheet.songId) return false;
+    if (songId && String(sheet.songId) !== String(songId)) return false;
+
     selfDispatchDepth++;
     try {
-      const ok = Boolean(
-        api.replace({
-          songId: ver.songId,
-          revision: ver.revision,
-          lyrics: cleanRows,
-          unsynced: Boolean(unsynced),
-        })
-      );
+      const receipt = api.replace({
+        songId: sheet.songId,
+        revision: sheet.revision,
+        structure: sheet.structure,
+        trackToken: sheet.trackToken,
+        lyrics: cleanRows,
+        unsynced: Boolean(unsynced),
+      });
+      const ok = Boolean(receipt && receipt.accepted);
       if (ok && typeof window !== "undefined" && window.currentLyrics) {
         selfEmittedDetails.add(window.currentLyrics);
       }
@@ -272,7 +287,7 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
       return;
     }
 
-    // 兜底：若 window.rnpLyrics 暂不可用或版本未同步，仅在包含完整行时触发通用逐句更新
+    // 兜底：若 window.RNPN.lyrics 暂不可用或版本未同步，仅在包含完整行时触发通用逐句更新
     if (hasFinal) {
       const cur = typeof window !== "undefined" ? window.currentLyrics : null;
       if (isSameSongLyrics(cur, targetSongId)) {
@@ -619,7 +634,7 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
       return nextCur;
     }
 
-    // 首次无歌词曲目（window.rnpLyrics.version() 为 null）或非 RNPN-Native 宿主：通用全量派发
+    // 首次无歌词曲目（window.RNPN.lyrics.snapshot() 为 null）或非 RNPN-Native 宿主：通用全量派发
     const updated = {
       songId: sid,
       hash: isStreaming ? `${sid}-lfgen-s${lines.length}` : `${sid}-lfgen`,
