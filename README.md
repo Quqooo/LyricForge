@@ -2,12 +2,16 @@
 
 面向 **网易云音乐 3.x (BetterNCM)** 的一站式歌词增强插件，集 **歌词生成、20ms 逐字对齐、流式翻译与音译、手动编辑歌词、写入本地音频元数据** 于一体。
 
+## 界面预览
+
+![Preview](assets/preview.png)
+
 ## 核心功能
 
 ### 1. 歌词生成（三种方式可选）
 - **云端语音识别（云端 ASR）**：支持 OpenAI 兼容、Deepgram、ElevenLabs 三类语音转写服务，转写完成后自动进行逐字对齐。
 - **本地离线识别（本地 ASR）**：支持 `Qwen3-ASR-0.6B`（多语高精度）与 `SenseVoice-small`（轻量高速），内置静音切句与长句分段，模型按需下载、离线运行。
-- **原生音频大模型（原生音频 LLM）**：支持直接将音频发送给具备原生音频理解能力的大模型听写歌词，不限制模型名称。
+- **原生音频大模型（原生音频 LLM）**：支持直接将音频发送给具备原生音频理解能力的大模型听写歌词。
 - **人声分离与润色**：生成前可开启 NVS 人声分离去除伴奏干扰（分离结果自动缓存，重新生成时直接复用），云端 / 本地识别也支持搭配大模型润色断句。
 - **灵活触发**：支持为无歌词歌曲自动生成（默认关闭），也可在顶部操作栏随时手动触发（不忽略纯音乐，方便应对官方误标场景）。
 
@@ -48,7 +52,7 @@
 
 插件发行包**不包含任何模型权重**，所有模型均在用户点击下载后按需从对应官方源或镜像拉取：
 
-- **ONNX Runtime 1.20.1**（~5.4 MB ZIP，解压至 `runtime\onnxruntime.dll`，MIT）：仅在下载 `SenseVoice-small`、`Silero VAD` 或 `Qwen3-ASR` 时自动按需拉取并校验 SHA-256，使用 `NLA v3` / `NVS` / 云端接口无需下载，大幅缩减 `.plugin` 发行包体积。
+- **ONNX Runtime 1.20.1**（~5.4 MB ZIP，解压至 `runtime\onnxruntime.dll`，MIT）：仅在下载 `SenseVoice-small`、`Silero VAD` 或 `Qwen3-ASR` 时自动按需拉取并校验 SHA-256，使用 `NLA v3` / `NVS` / 云端接口无需下载。
 - **NLA v3**（~8.6 MB）：源自 `cwuom/NeriPlayer`
 - **NVS-M v1 / NVS-P v5**（~25.4 MB / ~200.6 MB）：源自 `cwuom/NeriPlayer`（**权重仅限非商业用途 / CC BY-NC-SA 4.0**）
 - **SenseVoice-small INT8**（~228 MB）：阿里 FunAudioLLM（`sherpa-onnx` 导出）
@@ -82,7 +86,9 @@ npm test
 npm run pack
 ```
 
-构建完成后，发行包位于 `dist\LyricForge-<版本号>.plugin`；开发调试可将 `dist\` 下的 `main.js`、`manifest.json`、`style.css` 与 `lyricforge_native.dll` 复制至 `<BETTERNCM_PROFILE>\plugins_dev\LyricForge\`。
+构建完成后，发行包位于 `dist\LyricForge-<版本号>.plugin`；
+
+开发调试可将 `dist\` 下的 `main.js`、`manifest.json`、`style.css` 与 `lyricforge_native.dll` 复制至 `<BETTERNCM_PROFILE>\plugins_dev\LyricForge\`。
 
 ---
 
@@ -117,8 +123,13 @@ window.LyricForge = {
 
 本项目基于人工需求规划与架构设计，由 Gemini Neon 完成源码实现、原生引擎集成、文档编写与自动化测试验证。
 
-## 许可协议
+## 致谢与协议
 
-本项目依据 [GNU General Public License v3.0 (GPL-3.0)](LICENSE) 开源发布（Copyright (c) 2026 Quqooo）。
+感谢以下开源项目与社区生态提供的支持：
 
-项目内嵌并静态编译了来自 [cwuom/NeriPlayer](https://github.com/cwuom/NeriPlayer)（GPL-3.0）的歌词对齐与人声分离核心代码及 [shine](https://github.com/toots/shine)（LGPL-2.0），详细第三方声明与许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- [cwuom/NeriPlayer](https://github.com/cwuom/NeriPlayer)（GPL-3.0）：提供 NLA v3 逐字对齐与 NVS 人声分离核心算法与模型。
+- [toots/shine](https://github.com/toots/shine)（LGPL-2.0）与 [mackron/miniaudio](https://github.com/mackron/miniaudio)（MIT-0）：提供本地音频编解码与重采样支持。
+- [microsoft/onnxruntime](https://github.com/microsoft/onnxruntime)（MIT）与 [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)：提供本地离线语音识别与语音检测模型及推理引擎支持。
+- BetterNCM 及相关网易云音乐歌词插件生态。
+
+本项目依据 [GNU General Public License v3.0 (GPL-3.0)](LICENSE) 开源发布（Copyright (c) 2026 Quqooo），详细第三方组件与模型许可声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
