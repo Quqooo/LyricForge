@@ -66,6 +66,21 @@ function createCheckOption(labelText, defaultChecked) {
   const box = document.createElement("span");
   box.className = "lf-check-box";
 
+  if (typeof document.createElementNS === "function") {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "lf-check-icon");
+    svg.setAttribute("viewBox", "0 0 12 12");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", "M2.2 6.2L4.9 8.9L9.8 3.2");
+    svg.appendChild(path);
+    box.appendChild(svg);
+  }
+
   const text = document.createElement("span");
   text.className = "lf-check-label";
   text.textContent = labelText;
