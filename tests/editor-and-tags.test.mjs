@@ -1,0 +1,479 @@
+import { describe, it, beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+
+import {
+  formatLyricsForAudioTag,
+  serializeLyricsForEditor,
+  parseEditedLyrics,
+  tokenizeLyricLineForHighlight,
+} from "../src/core/lyric-editor-codec.js";
+import { createTopbar } from "../src/ui/topbar.js";
+import {
+  installFetchInterceptor,
+  uninstallFetchInterceptor,
+  clearSongMetaFlagsForTest,
+} from "../src/sink/fetch-interceptor.js";
+import * as cache from "../src/core/cache.js";
+import * as parser from "../src/core/lyric-parser.js";
+
+function createDomEnv() {
+  const docTarget = new EventTarget();
+
+  class MockClassList {
+    constructor(el) {
+      this.el = el;
+    }
+    _list() {
+      return String(this.el.className || "").split(/\s+/).filter(Boolean);
+    }
+    add(...names) {
+      const set = new Set(this._list());
+      for (const n of names) set.add(n);
+      this.el.className = Array.from(set).join(" ");
+    }
+    remove(...names) {
+      const rm = new Set(names);
+      this.el.className = this._list().filter((x) => !rm.has(x)).join(" ");
+    }
+    toggle(name, force) {
+      const set = new Set(this._list());
+      const has = set.has(name);
+      const on = force === undefined ? !has : Boolean(force);
+      if (on) set.add(name);
+      else set.delete(name);
+      this.el.className = Array.from(set).join(" ");
+      return on;
+    }
+    contains(name) {
+      return this._list().includes(name);
+    }
+  }
+
+  class MockElement {
+    constructor(tagName) {
+      this.tagName = String(tagName || "div").toUpperCase();
+      this.children = [];
+      this.parentNode = null;
+      this.className = "";
+      this.classList = new MockClassList(this);
+      this._text = "";
+      this._target = new EventTarget();
+      this.style = {};
+      this.disabled = false;
+      this.checked = false;
+      this.value = "";
+      this.type = "";
+      this.title = "";
+      this.scrollTop = 0;
+      this.scrollLeft = 0;
+      this.attrs = {};
+    }
+    get textContent() {
+      if (this.children.length === 0) return this._text;
+      return this._text + this.children.map((c) => c.textContent).join("");
+    }
+    set textContent(v) {
+      this._text = String(v ?? "");
+      this.children = [];
+    }
+    appendChild(child) {
+      child.parentNode = this;
+      this.children.push(child);
+      return child;
+    }
+    remove() {
+      if (this.parentNode) {
+        this.parentNode.children = this.parentNode.children.filter((x) => x !== this);
+        this.parentNode = null;
+      }
+    }
+    addEventListener(t, fn, o) {
+      this._target.addEventListener(t, fn, o);
+    }
+    removeEventListener(t, fn, o) {
+      this._target.removeEventListener(t, fn, o);
+    }
+    dispatchEvent(ev) {
+      return this._target.dispatchEvent(ev);
+    }
+    click() {
+      const ev = new Event("click");
+      Object.defineProperty(ev, "target", { value: this });
+      this.dispatchEvent(ev);
+    }
+    setAttribute(k, v) {
+      this.attrs[k] = String(v);
+    }
+    querySelectorAll(selector) {
+      const parts = String(selector || "").trim().split(/\s+/).filter(Boolean);
+      const matchesOne = (node, sel) => {
+        if (sel.startsWith(".")) {
+          const classes = sel.slice(1).split(".").filter(Boolean);
+          return classes.every((c) => node.classList.contains(c));
+        }
+        return node.tagName === sel.toUpperCase();
+      };
+      const collect = (root, sel) => {
+        const res = [];
+        const walk = (n) => {
+          for (const c of n.children) {
+            if (matchesOne(c, sel)) res.push(c);
+            walk(c);
+          }
+        };
+        walk(root);
+        return res;
+      };
+      if (parts.length === 0) return [];
+      let current = collect(this, parts[0]);
+      for (let i = 1; i < parts.length; i++) {
+        const nextSet = new Set();
+        for (const node of current) {
+          for (const match of collect(node, parts[i])) nextSet.add(match);
+        }
+        current = Array.from(nextSet);
+      }
+      return current;
+    }
+    querySelector(selector) {
+      return this.querySelectorAll(selector)[0] || null;
+    }
+  }
+
+  const body = new MockElement("body");
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+
+  globalThis.document = {
+    body,
+    documentElement: body,
+    createElement: (tag) => new MockElement(tag),
+    createTextNode: (text) => {
+      const el = new MockElement("#text");
+      el.textContent = text;
+      return el;
+    },
+    addEventListener: (t, fn, o) => docTarget.addEventListener(t, fn, o),
+    removeEventListener: (t, fn, o) => docTarget.removeEventListener(t, fn, o),
+    dispatchEvent: (ev) => docTarget.dispatchEvent(ev),
+  };
+  globalThis.window = globalThis;
+
+  return {
+    body,
+    cleanup() {
+      globalThis.document = prevDoc;
+      globalThis.window = prevWin;
+    },
+  };
+}
+
+describe("lyric editor codec & syntax highlighter", () => {
+  it("round-trips synced lyrics with translations and romanization cleanly", () => {
+    const input = [
+      { time: 500, originalLyric: "", isInterlude: true },
+      {
+        time: 12340,
+        originalLyric: "Breaking my wings in half",
+        translatedLyric: "折断我的双翼",
+        romanLyric: "brei-king mai wings",
+      },
+      {
+        time: 16800,
+        originalLyric: "Falling into the abyss",
+        translatedLyric: "坠入深渊之中",
+      },
+    ];
+
+    const serialized = serializeLyricsForEditor(input, false);
+    assert.equal(
+      serialized,
+      "[00:12.340]Breaking my wings in half\n[00:12.340][译] 折断我的双翼\n[00:12.340][音] brei-king mai wings\n[00:16.800]Falling into the abyss\n[00:16.800][译] 坠入深渊之中"
+    );
+
+    const parsed = parseEditedLyrics(serialized);
+    assert.equal(parsed.unsynced, false);
+    assert.equal(parsed.lines.length, 2);
+    assert.equal(parsed.lines[0].time, 12340);
+    assert.equal(parsed.lines[0].originalLyric, "Breaking my wings in half");
+    assert.equal(parsed.lines[0].translatedLyric, "折断我的双翼");
+    assert.equal(parsed.lines[0].romanLyric, "brei-king mai wings");
+    assert.equal(parsed.lines[1].time, 16800);
+    assert.equal(parsed.lines[1].translatedLyric, "坠入深渊之中");
+    assert.equal(parsed.warnings.length, 0);
+  });
+
+  it("allows manually re-aligning translation timestamps to another original line", () => {
+    const edited = [
+      "[00:10.000]First line",
+      "[00:20.000]Second line",
+      "[00:10.000][译] 第一句译文（修正了时间戳）",
+      "[00:20.000][译] 第二句译文",
+    ].join("\n");
+
+    const parsed = parseEditedLyrics(edited);
+    assert.equal(parsed.lines[0].translatedLyric, "第一句译文（修正了时间戳）");
+    assert.equal(parsed.lines[1].translatedLyric, "第二句译文");
+    assert.deepEqual(parsed.translatedLines, {
+      "0": "第一句译文（修正了时间戳）",
+      "1": "第二句译文",
+    });
+  });
+
+  it("handles unsynced lyrics and warns on malformed timestamps", () => {
+    const unsynced = parseEditedLyrics("Line A\n[译] 译文 A\nLine B");
+    assert.equal(unsynced.unsynced, true);
+    assert.equal(unsynced.lines.length, 2);
+    assert.equal(unsynced.lines[0].translatedLyric, "译文 A");
+
+    const badTokens = tokenizeLyricLineForHighlight("[00:75.00]Oops");
+    assert.equal(badTokens[0].type, "time-invalid");
+
+    const goodTokens = tokenizeLyricLineForHighlight("[00:12.340][译] 你好世界");
+    assert.deepEqual(
+      goodTokens.map((t) => t.type),
+      ["time", "tag-trans", "text-trans"]
+    );
+  });
+
+  it("formats line-by-line LRC for embedded audio file tags", () => {
+    const lrc = formatLyricsForAudioTag(
+      [
+        { time: 12345, originalLyric: "Hello", translatedLyric: "你好" },
+        { time: 15000, originalLyric: "", isInterlude: true },
+        { time: 18500, originalLyric: "World" },
+      ],
+      false
+    );
+    assert.equal(lrc, "[00:12.34]Hello\n[00:12.34]你好\n[00:18.50]World");
+  });
+});
+
+describe("topbar right-aligned buttons & lyric editor modal", () => {
+  let dom;
+
+  beforeEach(() => {
+    dom = createDomEnv();
+  });
+
+  afterEach(() => {
+    dom.cleanup();
+  });
+
+  it("enables 写入歌词 only on local audio and opens syntax-highlighted modal with 对齐 checked by default", async () => {
+    let currentState = {
+      enabled: true,
+      songId: "9001",
+      title: "Test Track",
+      artist: "Artist",
+      hasLyrics: true,
+      canEditLyrics: true,
+      isLocalAudio: false,
+      cache: { generated: false, aligned: false, translated: false, romanized: false },
+      tasks: {},
+    };
+    let savedCall = null;
+    let writeCount = 0;
+    const listeners = new Set();
+
+    const api = {
+      getCurrentState: () => currentState,
+      subscribe: (fn) => {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
+      actions: {
+        writeLyricsToFile: () => {
+          writeCount++;
+          return { ok: true, format: "flac" };
+        },
+        getEditableLyrics: () => ({
+          ok: true,
+          songId: "9001",
+          title: "Test Track",
+          artist: "Artist",
+          text: "[00:01.000]Hello\n[00:01.000][译] 你好",
+        }),
+        saveEditedLyrics: async (raw, opts) => {
+          savedCall = { raw, opts };
+          return { ok: true };
+        },
+      },
+    };
+
+    const topbar = createTopbar({ publicApi: api });
+    const rightGroup = topbar.el.querySelector(".lf-topbar-actions-right");
+    assert.ok(rightGroup, "right-aligned button container should exist");
+    const rightBtns = rightGroup.querySelectorAll("button");
+    assert.deepEqual(
+      rightBtns.map((b) => b.textContent),
+      ["写入歌词", "编辑歌词"]
+    );
+
+    const [btnWrite, btnEdit] = rightBtns;
+    assert.equal(btnWrite.disabled, true, "写入歌词 must be disabled for non-local audio");
+    assert.equal(btnEdit.disabled, false, "编辑歌词 must be enabled when lyrics exist");
+
+    // Switch to local audio -> 写入歌词 becomes enabled
+    currentState = Object.assign({}, currentState, { isLocalAudio: true });
+    for (const fn of listeners) fn(currentState);
+    assert.equal(btnWrite.disabled, false, "写入歌词 must be enabled for local audio");
+
+    btnWrite.click();
+    assert.equal(writeCount, 1);
+
+    // Open editor modal
+    btnEdit.click();
+    const modal = dom.body.querySelector(".lf-lyric-editor-modal");
+    assert.ok(modal, "lyric editor modal should mount on document.body");
+
+    // Verify syntax highlight tokens rendered
+    assert.ok(modal.querySelectorAll(".lf-tok-time").length >= 2);
+    assert.equal(modal.querySelectorAll(".lf-tok-tag-trans").length, 1);
+    assert.equal(modal.querySelectorAll(".lf-tok-text-trans").length, 1);
+
+    // Verify 3 checkboxes with 对齐 default checked
+    const checks = modal.querySelectorAll(".lf-check input");
+    assert.equal(checks.length, 3);
+    assert.equal(checks[0].checked, false, "翻译 should be unchecked by default");
+    assert.equal(checks[1].checked, false, "音译 should be unchecked by default");
+    assert.equal(checks[2].checked, true, "对齐 should be checked by default");
+
+    // Edit text, check 翻译 too, click 保存
+    const textarea = modal.querySelector(".lf-editor-input");
+    textarea.value = "[00:01.200]Hello Fixed\n[00:01.200][译] 你好修正";
+    checks[0].checked = true;
+
+    const saveBtn = modal
+      .querySelectorAll(".lf-modal-actions button")
+      .find((b) => b.textContent === "保存");
+    assert.ok(saveBtn);
+    saveBtn.click();
+    await new Promise((r) => setTimeout(r, 10));
+
+    assert.ok(savedCall, "saveEditedLyrics should have been called");
+    assert.equal(savedCall.raw, "[00:01.200]Hello Fixed\n[00:01.200][译] 你好修正");
+    assert.deepEqual(savedCall.opts, {
+      triggerTranslate: true,
+      triggerRomanize: false,
+      triggerAlign: true,
+    });
+    assert.equal(dom.body.querySelector(".lf-lyric-editor-modal"), null, "modal should close after save");
+
+    topbar.destroy();
+  });
+
+  it("enables 编辑歌词 when only cached generated lyrics exist and disables when no lyrics exist", () => {
+    let state = {
+      enabled: true,
+      songId: "9002",
+      hasLyrics: false,
+      canEditLyrics: false,
+      isLocalAudio: false,
+      cache: { generated: false, aligned: false, translated: false, romanized: false },
+      tasks: {},
+    };
+    const api = {
+      getCurrentState: () => state,
+      actions: {},
+    };
+    const topbar = createTopbar({ publicApi: api });
+    const btnEdit = topbar.el
+      .querySelectorAll(".lf-topbar-actions-right button")
+      .find((b) => b.textContent === "编辑歌词");
+    assert.equal(btnEdit.disabled, true);
+
+    state = Object.assign({}, state, {
+      canEditLyrics: true,
+      cache: { generated: true, aligned: false, translated: false, romanized: false },
+    });
+    topbar.refresh();
+    assert.equal(btnEdit.disabled, false);
+    topbar.destroy();
+  });
+});
+
+describe("fetch-interceptor manual edit override", () => {
+  let tmpDir;
+  let prevWin;
+  let prevNative;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "lf-manual-override-"));
+    cache.setCacheDir(tmpDir);
+    clearSongMetaFlagsForTest();
+    prevWin = globalThis.window;
+    prevNative = globalThis.betterncm_native;
+    globalThis.betterncm_native = {
+      fs: {
+        exists: (p) => fs.existsSync(p),
+        mkdir: (p) => fs.mkdirSync(p, { recursive: true }),
+        readFileText: (p) => (fs.existsSync(p) ? fs.readFileSync(p, "utf8") : ""),
+        writeFileText: (p, t) => {
+          fs.mkdirSync(path.dirname(p), { recursive: true });
+          fs.writeFileSync(p, t, "utf8");
+        },
+        readDir: (d) => (fs.existsSync(d) ? fs.readdirSync(d).map((x) => path.join(d, x)) : []),
+        getProperties: (p) => (fs.existsSync(p) ? { size: fs.statSync(p).size } : null),
+        remove: (p) => fs.rmSync(p, { force: true }),
+      },
+    };
+  });
+
+  afterEach(() => {
+    uninstallFetchInterceptor();
+    globalThis.window = prevWin;
+    globalThis.betterncm_native = prevNative;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("overrides official lrc/yrc/tlyric when manual edit exists in v2 cache", async () => {
+    const manualLrc = "[00:01.000]Edited Official Line";
+    const manualHash = parser.computeLrcHash(parser.parseLrcEntries(manualLrc), false);
+    await cache.updateSongCacheBranch("777", (doc) => {
+      doc.generated = {
+        lrc: manualLrc,
+        plainLines: ["Edited Official Line"],
+        hasTimestamps: true,
+        lrcHash: manualHash,
+        mode: "manual",
+        manual: true,
+      };
+      doc.translated = {
+        lrcHash: manualHash,
+        provider: "manual",
+        manual: true,
+        lines: { "0": "手动修正译文" },
+      };
+      return doc;
+    });
+
+    globalThis.window = {
+      location: { origin: "https://music.163.com" },
+      fetch: async () =>
+        new Response(
+          JSON.stringify({
+            code: 200,
+            lrc: { version: 1, lyric: "[00:01.00]Original Official Line" },
+            yrc: { version: 1, lyric: "[1000,500](1000,500,0)Original" },
+            tlyric: { version: 1, lyric: "[00:01.00]旧官译" },
+          }),
+          { status: 200 }
+        ),
+    };
+
+    installFetchInterceptor({
+      getConfig: () => ({ align: { enabled: true, modelType: "nla_v3" } }),
+      cache,
+      parser,
+    });
+
+    const resp = await (await globalThis.window.fetch("https://music.163.com/api/song/lyric/v1?id=777")).json();
+    assert.equal(resp.lrc.lyric, manualLrc);
+    assert.equal(resp.yrc, undefined, "stale official yrc should be cleared when original lyrics are manually edited");
+    assert.ok(resp.tlyric.lyric.includes("手动修正译文"));
+  });
+});

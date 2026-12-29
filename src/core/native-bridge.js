@@ -141,6 +141,23 @@ export function localAsrCancel(jobId = 0) {
   );
 }
 
+export function writeLyricsTag(audioPath, lyrics) {
+  if (!nativeAvailable && !checkNativeAvailable()) {
+    return { ok: false, errorCode: "NATIVE_UNAVAILABLE", error: "原生模块未加载" };
+  }
+  const payload = JSON.stringify({
+    audioPath: String(audioPath || ""),
+    lyrics: String(lyrics || ""),
+  });
+  return (
+    nativeCallJson("lyricforge.write_lyrics_tag", [payload]) || {
+      ok: false,
+      errorCode: "NATIVE_CALL_FAILED",
+      error: "调用 lyricforge.write_lyrics_tag 失败",
+    }
+  );
+}
+
 export function getNcmAudioCacheDir() {
   return getPaths().ncmAudioCacheDir || "";
 }
@@ -309,6 +326,65 @@ export function findBestCacheAudio(songId, cacheDirOverride = "") {
   } catch {
     return null;
   }
+}
+
+// 轻量探测当前歌曲是否具有可写本地音源（不扫描流媒体 .uc 缓存目录，适合高频 UI 刷新）
+export function resolveLocalAudioFile(songId) {
+  const id = String(songId || "");
+  let audioPath = "";
+  let isEncryptedNcm = false;
+
+  const hasFsExists =
+    typeof betterncm_native !== "undefined" && typeof betterncm_native.fs?.exists === "function";
+  const existsOnDisk = (fp) => (!hasFsExists ? Boolean(fp) : Boolean(fp && betterncm_native.fs.exists(fp)));
+
+  try {
+    const st = getNcmStore()?.getState?.();
+    if (st) {
+      const curId = String(
+        st.playing?.resourceTrackId || st.playing?.curTrack?.id || st.playing?.curPlaying?.id || ""
+      );
+      const curLocal = st.playing?.curPlaying?.localTrack;
+      if ((!id || curId === id) && curLocal?.filename && typeof curLocal.filename === "string") {
+        if (curLocal.encryptFile || /\.ncm$/i.test(curLocal.filename)) {
+          isEncryptedNcm = true;
+          audioPath = curLocal.filename;
+        } else if (!/\.uc!?$/i.test(curLocal.filename) && existsOnDisk(curLocal.filename)) {
+          return { isLocalAudio: true, audioPath: curLocal.filename, isEncryptedNcm: false };
+        }
+      }
+
+      const localEntries = id ? st["async:localList"]?.localMap?.[id] : null;
+      if (Array.isArray(localEntries)) {
+        for (let i = 0; i < localEntries.length; i++) {
+          const entry = localEntries[i];
+          const fp = entry?.audioFile || entry?.filename || "";
+          if (!fp || typeof fp !== "string" || /\.uc!?$/i.test(fp)) continue;
+          if (entry.encryptFile || /\.ncm$/i.test(fp)) {
+            isEncryptedNcm = true;
+            if (!audioPath) audioPath = fp;
+            continue;
+          }
+          if (existsOnDisk(fp)) {
+            return { isLocalAudio: true, audioPath: fp, isEncryptedNcm: false };
+          }
+        }
+      }
+
+      const dlEntry = id ? st.download?.trackMap?.[id] : null;
+      const dlPath = dlEntry?.filePath || dlEntry?.audioFile || dlEntry?.path || "";
+      if (dlPath && typeof dlPath === "string" && !/\.uc!?$/i.test(dlPath)) {
+        if (dlEntry?.encryptFile || /\.ncm$/i.test(dlPath)) {
+          isEncryptedNcm = true;
+          if (!audioPath) audioPath = dlPath;
+        } else if (existsOnDisk(dlPath)) {
+          return { isLocalAudio: true, audioPath: dlPath, isEncryptedNcm: false };
+        }
+      }
+    }
+  } catch {}
+
+  return { isLocalAudio: false, audioPath, isEncryptedNcm };
 }
 
 // 严格按 §4.9 顺序探测本地与缓存音频源：

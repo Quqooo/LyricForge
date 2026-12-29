@@ -11,6 +11,11 @@ import {
 import { createEventBus } from "./core/events.js";
 import * as cache from "./core/cache.js";
 import * as parser from "./core/lyric-parser.js";
+import {
+  formatLyricsForAudioTag,
+  serializeLyricsForEditor,
+  parseEditedLyrics,
+} from "./core/lyric-editor-codec.js";
 import * as models from "./core/models.js";
 import * as nativeBridge from "./core/native-bridge.js";
 import {
@@ -104,6 +109,9 @@ function createStateStore({ events }) {
         doc?.romanized?.lines && Object.keys(doc.romanized.lines).length > 0
       ),
     };
+    const localAudio = songId
+      ? nativeBridge.resolveLocalAudioFile(songId)
+      : { isLocalAudio: false, audioPath: "", isEncryptedNcm: false };
 
     return {
       enabled: isPluginEnabled(),
@@ -111,6 +119,10 @@ function createStateStore({ events }) {
       title: meta.title || "",
       artist: meta.artist || "",
       hasLyrics,
+      canEditLyrics: hasLyrics || cacheState.generated,
+      isLocalAudio: Boolean(localAudio.isLocalAudio),
+      localAudioPath: localAudio.audioPath || "",
+      isEncryptedNcm: Boolean(localAudio.isEncryptedNcm),
       isUnsynced,
       isPureMusic,
       hasKaraoke,
@@ -434,6 +446,80 @@ function maybeTriggerAutoGenerate(songId, detailLyrics = null) {
   runGeneratePipeline({ songId: sid, force: false });
 }
 
+function buildLinesFromCachedDoc(cacheDoc) {
+  if (!cacheDoc?.generated?.lrc) return null;
+  const hasTimestamps = cacheDoc.generated.hasTimestamps !== false;
+  let lines = [];
+  let unsynced = !hasTimestamps;
+  if (hasTimestamps) {
+    const entries = parser.parseLrcEntries(cacheDoc.generated.lrc);
+    if (entries.length > 0) {
+      for (let i = 0; i < entries.length; i++) {
+        const cur = entries[i];
+        const next = entries[i + 1];
+        lines.push({
+          time: cur.time,
+          duration: next ? Math.max(0, next.time - cur.time) : 5000,
+          originalLyric: cur.originalLyric,
+        });
+      }
+      unsynced = false;
+    }
+  }
+  if (lines.length === 0) {
+    const rawPlain =
+      Array.isArray(cacheDoc.generated.plainLines) && cacheDoc.generated.plainLines.length > 0
+        ? cacheDoc.generated.plainLines
+        : parser.parsePlainLines(cacheDoc.generated.lrc);
+    lines = rawPlain.map((t, idx) => ({
+      time: idx === 0 ? 0 : 999999999,
+      duration: 0,
+      originalLyric: String(t || "").trim(),
+      unsynced: true,
+    })).filter((l) => Boolean(l.originalLyric));
+    unsynced = true;
+  }
+  if (lines.length === 0) return null;
+
+  const tMap = cacheDoc.translated?.lines;
+  const rMap = cacheDoc.romanized?.lines;
+  for (let i = 0; i < lines.length; i++) {
+    const tVal = tMap && typeof tMap[String(i)] === "string" ? tMap[String(i)].trim() : "";
+    const rVal = rMap && typeof rMap[String(i)] === "string" ? rMap[String(i)].trim() : "";
+    if (tVal) lines[i].translatedLyric = tVal;
+    if (rVal) lines[i].romanLyric = rVal;
+  }
+  return { lyrics: lines, unsynced };
+}
+
+function resolveDisplayedLyricsForSong(songId, cacheDoc = null) {
+  const sid = String(songId || "");
+  const cur = typeof window !== "undefined" ? window.currentLyrics : null;
+  const sameSong =
+    !sid ||
+    !cur ||
+    String(cur.songId || "") === sid ||
+    (typeof cur.hash === "string" && cur.hash.startsWith(`${sid}-`));
+  if (sameSong && Array.isArray(cur?.lyrics) && cur.lyrics.length > 0) {
+    const hasValid = cur.lyrics.some(
+      (l) => !parser.isBlankOrInterludeLine(l) && !parser.isLyricMetadata(l.originalLyric)
+    );
+    if (hasValid) {
+      return {
+        lyrics: cur.lyrics,
+        unsynced: Boolean(cur.unsynced),
+        source: "current",
+      };
+    }
+  }
+  const doc = cacheDoc || (sid ? cache.readSongCache(sid) : null);
+  const fromCache = buildLinesFromCachedDoc(doc);
+  if (fromCache) {
+    return Object.assign({}, fromCache, { source: "cache" });
+  }
+  return null;
+}
+
 function handleLyricsUpdated(ev) {
   const detail = ev?.detail || (typeof window !== "undefined" ? window.currentLyrics : null);
   if (!detail || !sink || sink.isSelfEmitted(detail)) return;
@@ -452,7 +538,7 @@ function handleLyricsUpdated(ev) {
 
   let activeDetail = detail;
 
-  // 本地曲目或绕过 fetch 场景：从 v2 缓存补全 generated / translated / romanized
+  // 本地曲目或绕过 fetch 场景：从 v2 缓存补全 generated / manual / translated / romanized
   if (songId && songId !== "0") {
     const cacheDoc = cache.readSongCache(songId);
     if (cacheDoc) {
@@ -461,7 +547,23 @@ function handleLyricsUpdated(ev) {
         detail.lyrics.some(
           (l) => !parser.isBlankOrInterludeLine(l) && !parser.isLyricMetadata(l.originalLyric)
         );
-      if (!hasValid && cacheDoc.generated?.lrc) {
+      const isManualOverride = Boolean(cacheDoc.generated?.manual && cacheDoc.generated?.lrc);
+      const curHash = Array.isArray(detail.lyrics)
+        ? parser.computeLrcHash(detail.lyrics, Boolean(detail.unsynced))
+        : "";
+      const needsManualApply =
+        isManualOverride &&
+        (!hasValid || !cacheDoc.generated.lrcHash || curHash !== cacheDoc.generated.lrcHash);
+
+      if (needsManualApply) {
+        const manualBuilt = buildLinesFromCachedDoc(cacheDoc);
+        if (manualBuilt) {
+          const applied = sink.applyEditedLyrics(songId, manualBuilt.lyrics, manualBuilt.unsynced);
+          if (applied) {
+            activeDetail = applied;
+          }
+        }
+      } else if (!hasValid && cacheDoc.generated?.lrc) {
         const applied = sink.applyGeneratedLyrics(
           songId,
           cacheDoc.generated.lrc,
@@ -780,6 +882,254 @@ if (typeof plugin !== "undefined" && typeof plugin.onLoad === "function") {
       cancel() {
         cancelAllActiveWork(nativeBridge.getPlayingSongId());
         return { ok: true };
+      },
+      writeLyricsToFile() {
+        if (!isPluginEnabled()) return { ok: false, error: "插件已停用" };
+        const sid = nativeBridge.getPlayingSongId();
+        if (!sid || sid === "0") {
+          const msg = "未检测到正在播放的歌曲";
+          stateStore.setError(msg);
+          return { ok: false, error: msg };
+        }
+        const local = nativeBridge.resolveLocalAudioFile(sid);
+        if (!local.isLocalAudio || !local.audioPath) {
+          const msg = local.isEncryptedNcm
+            ? "加密的 .ncm 文件不支持直接写入元数据"
+            : "仅本地音源支持写入音频文件元数据";
+          stateStore.setError(msg, sid);
+          return { ok: false, error: msg };
+        }
+        const resolved = resolveDisplayedLyricsForSong(sid);
+        if (!resolved || !resolved.lyrics.length) {
+          const msg = "当前歌曲暂无可写入的歌词";
+          stateStore.setError(msg, sid);
+          return { ok: false, error: msg };
+        }
+        const lrcText = formatLyricsForAudioTag(resolved.lyrics, resolved.unsynced);
+        if (!lrcText.trim()) {
+          const msg = "当前歌曲暂无有效逐句歌词可写入";
+          stateStore.setError(msg, sid);
+          return { ok: false, error: msg };
+        }
+        const res = nativeBridge.writeLyricsTag(local.audioPath, lrcText);
+        if (!res || !res.ok) {
+          const msg = res?.error || "写入歌词到音频元数据失败";
+          stateStore.setError(msg, sid);
+          return { ok: false, error: msg, errorCode: res?.errorCode || "WRITE_FAILED" };
+        }
+        const fmtLabel = res.format ? String(res.format).toUpperCase() : "音频";
+        stateStore.setError("", sid);
+        stateStore.setHint(`已将逐句歌词写入本地 ${fmtLabel} 文件元数据`, sid);
+        return res;
+      },
+      getEditableLyrics() {
+        const meta = nativeBridge.getPlayingSongMeta();
+        const sid = String(meta.songId || "");
+        if (!sid || sid === "0") {
+          return { ok: false, error: "未检测到正在播放的歌曲" };
+        }
+        const resolved = resolveDisplayedLyricsForSong(sid);
+        if (!resolved || !resolved.lyrics.length) {
+          return { ok: false, error: "当前歌曲暂无可编辑的歌词" };
+        }
+        return {
+          ok: true,
+          songId: sid,
+          title: meta.title || "",
+          artist: meta.artist || "",
+          unsynced: resolved.unsynced,
+          source: resolved.source,
+          text: serializeLyricsForEditor(resolved.lyrics, resolved.unsynced),
+        };
+      },
+      async saveEditedLyrics(
+        rawText,
+        { triggerTranslate = false, triggerRomanize = false, triggerAlign = true } = {}
+      ) {
+        if (!isPluginEnabled()) return { ok: false, error: "插件已停用" };
+        const sid = nativeBridge.getPlayingSongId();
+        if (!sid || sid === "0") {
+          return { ok: false, error: "未检测到正在播放的歌曲" };
+        }
+        const parsed = parseEditedLyrics(rawText);
+        if (!parsed.lines || parsed.lines.length === 0) {
+          return { ok: false, error: "歌词内容不能为空，请至少保留一行有效原词" };
+        }
+
+        // 先停止旧的进行中任务，防止异步回写覆盖刚刚保存的手动修订
+        translator?.cancelSong?.(sid);
+        generator?.cancelSong?.(sid);
+        align?.stopAll?.();
+        sink?.clearCharBuffer?.();
+
+        const nextLrcHash = parser.computeLrcHash(parsed.lines, parsed.unsynced);
+        const cur = typeof window !== "undefined" ? window.currentLyrics : null;
+        const sameCur =
+          cur &&
+          Array.isArray(cur.lyrics) &&
+          (String(cur.songId || "") === sid ||
+            (typeof cur.hash === "string" && cur.hash.startsWith(`${sid}-`)));
+        const prevLyrics = sameCur ? cur.lyrics : [];
+        const prevLrcHash = prevLyrics.length
+          ? parser.computeLrcHash(prevLyrics, Boolean(cur?.unsynced))
+          : "";
+        const preserveAligned =
+          !triggerAlign && Boolean(prevLrcHash && prevLrcHash === nextLrcHash);
+
+        const hadPrevTrans = prevLyrics.some((l) => Boolean(String(l?.translatedLyric || "").trim()));
+        const hadPrevRoman = prevLyrics.some((l) => Boolean(String(l?.romanLyric || "").trim()));
+
+        const linesToPush = parsed.lines.map((line, idx) => {
+          const item = Object.assign({}, line);
+          if (
+            preserveAligned &&
+            prevLyrics[idx] &&
+            Array.isArray(prevLyrics[idx].dynamicLyric) &&
+            prevLyrics[idx].dynamicLyric.length > 0 &&
+            String(prevLyrics[idx].originalLyric || "") === String(item.originalLyric || "")
+          ) {
+            item.dynamicLyric = prevLyrics[idx].dynamicLyric;
+            item.dynamicLyricTime = prevLyrics[idx].dynamicLyricTime;
+          }
+          return item;
+        });
+
+        const now = Date.now();
+        const hasNewTrans = Object.keys(parsed.translatedLines).length > 0;
+        const hasNewRoman = Object.keys(parsed.romanizedLines).length > 0;
+
+        await cache.updateSongCacheBranch(sid, (doc) => {
+          const next = doc || { v: 2, songId: sid };
+          next.generated = {
+            lrc: parsed.syncedLrc,
+            plainLines: parsed.plainLines,
+            hasTimestamps: !parsed.unsynced,
+            lrcHash: nextLrcHash,
+            mode: "manual",
+            manual: true,
+            savedAt: now,
+          };
+
+          if (hasNewTrans) {
+            next.translated = {
+              lrcHash: nextLrcHash,
+              provider: "manual",
+              manual: true,
+              lines: parsed.translatedLines,
+              savedAt: now,
+            };
+          } else if (hadPrevTrans || next.translated) {
+            next.translated = {
+              lrcHash: nextLrcHash,
+              provider: "manual",
+              manual: true,
+              cleared: true,
+              lines: {},
+              savedAt: now,
+            };
+          }
+
+          if (hasNewRoman) {
+            next.romanized = {
+              lrcHash: nextLrcHash,
+              provider: "manual",
+              manual: true,
+              lines: parsed.romanizedLines,
+              savedAt: now,
+            };
+          } else if (hadPrevRoman || next.romanized) {
+            next.romanized = {
+              lrcHash: nextLrcHash,
+              provider: "manual",
+              manual: true,
+              cleared: true,
+              lines: {},
+              savedAt: now,
+            };
+          }
+
+          if (!preserveAligned) {
+            delete next.aligned;
+            delete next.preAligned;
+          }
+          next.updatedAt = now;
+          return next;
+        });
+
+        sink.applyEditedLyrics(sid, linesToPush, parsed.unsynced);
+
+        const triggeredNames = [];
+        if (triggerAlign) triggeredNames.push("对齐");
+        if (triggerTranslate) triggeredNames.push("翻译");
+        if (triggerRomanize) triggeredNames.push("音译");
+
+        stateStore.setError("", sid);
+        stateStore.setHint(
+          triggeredNames.length > 0
+            ? `已保存手动编辑的歌词，正在执行${triggeredNames.join("、")}…`
+            : "已保存手动编辑的歌词",
+          sid
+        );
+
+        // 异步衔接勾选的后置任务（对齐优先，保证无时间轴盲对齐后译文/音译与最终 lrcHash 对齐）
+        if (triggerAlign || triggerTranslate || triggerRomanize) {
+          (async () => {
+            try {
+              if (triggerAlign && align && typeof align.realignCurrentTrack === "function") {
+                const alignRes = await align.realignCurrentTrack({
+                  force: true,
+                  preferModel: parsed.unsynced ? "nla_v3" : "",
+                });
+                if (
+                  parsed.unsynced &&
+                  alignRes &&
+                  alignRes.ok &&
+                  nativeBridge.getPlayingSongId() === sid
+                ) {
+                  const curAfter = typeof window !== "undefined" ? window.currentLyrics : null;
+                  if (curAfter && Array.isArray(curAfter.lyrics) && curAfter.lyrics.length > 0 && !curAfter.unsynced) {
+                    const syncedLrc = formatSyncedLrcFromLyrics(curAfter.lyrics);
+                    if (syncedLrc) {
+                      const syncedHash = parser.computeLrcHash(curAfter.lyrics, false);
+                      const syncedModel = alignRes.modelType || "nla_v3";
+                      await cache.updateSongCacheBranch(sid, (d) => {
+                        if (!d || !d.generated) return d;
+                        d.generated = Object.assign({}, d.generated, {
+                          lrc: syncedLrc,
+                          hasTimestamps: true,
+                          lrcHash: syncedHash,
+                          syncedBy: syncedModel,
+                          savedAt: Date.now(),
+                        });
+                        if (syncedHash && d.aligned && d.aligned[syncedModel]) {
+                          d.aligned[syncedModel].lrcHash = syncedHash;
+                        }
+                        if (syncedHash && d.translated) d.translated.lrcHash = syncedHash;
+                        if (syncedHash && d.romanized) d.romanized.lrcHash = syncedHash;
+                        return d;
+                      });
+                    }
+                  }
+                }
+              }
+
+              if (!isPluginEnabled() || nativeBridge.getPlayingSongId() !== sid) return;
+              if ((triggerTranslate || triggerRomanize) && translator) {
+                await translator.translateTrack({
+                  songId: sid,
+                  detail: window.currentLyrics,
+                  force: true,
+                  needTranslate: Boolean(triggerTranslate),
+                  needRomanize: Boolean(triggerRomanize),
+                });
+              }
+            } catch (err) {
+              console.warn("[LyricForge] 编辑保存后联动任务异常:", err);
+            }
+          })();
+        }
+
+        return { ok: true, songId: sid, lineCount: linesToPush.length };
       },
     };
 

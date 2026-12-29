@@ -22,6 +22,15 @@ export function installPublicApi({ getState, actions, subscribe } = {}) {
       cancel() {
         return actions?.cancel?.();
       },
+      writeLyricsToFile() {
+        return actions?.writeLyricsToFile?.();
+      },
+      getEditableLyrics() {
+        return actions?.getEditableLyrics?.();
+      },
+      saveEditedLyrics(rawText, opts = {}) {
+        return actions?.saveEditedLyrics?.(rawText, opts);
+      },
     },
     subscribe(listener) {
       if (typeof subscribe !== "function" || typeof listener !== "function") {

@@ -8,6 +8,7 @@
 #include "nla_engine.h"
 #include "downloader.h"
 #include "http_client.h"
+#include "audio_tag_writer.h"
 #include "local_asr/local_asr_engine.h"
 #include "local_asr/local_asr_interface.h"
 
@@ -1012,6 +1013,24 @@ char* ApiLocalAsrCancel(void** args) {
     return ReturnStr(GetLocalAsrEngine().CancelJob(jobId));
 }
 
+char* ApiWriteLyricsTag(void** args) {
+    std::string reqJson = ArgStr(args, 0);
+    JsonValue root;
+    std::string err;
+    if (!JsonParser::Parse(reqJson, root, &err) || !root.IsObject()) {
+        return ReturnStr("{\"ok\":false,\"errorCode\":\"INVALID_JSON\",\"error\":\"参数 JSON 解析失败\"}");
+    }
+    std::wstring audioPath = Utf8ToWide(root.GetString("audioPath", ""));
+    std::string lyrics = root.GetString("lyrics", "");
+    auto res = lyricforge::WriteLyricsTagToAudioFile(audioPath, lyrics);
+    if (!res.ok) {
+        return ReturnStr("{\"ok\":false,\"errorCode\":\"" + JsonEscape(res.errorCode) +
+                         "\",\"error\":\"" + JsonEscape(res.error) + "\"}");
+    }
+    return ReturnStr("{\"ok\":true,\"format\":\"" + JsonEscape(res.format) +
+                     "\",\"bytesWritten\":" + std::to_string(res.bytesWritten) + "}");
+}
+
 }  // namespace
 
 extern "C" __declspec(dllexport) int BetterNCMPluginMain(BetterNCMNativePlugin::PluginAPI* api) {
@@ -1038,6 +1057,7 @@ extern "C" __declspec(dllexport) int BetterNCMPluginMain(BetterNCMNativePlugin::
     api->addNativeAPI(args1Str, 1, "lyricforge.local_asr_start", ApiLocalAsrStart);
     api->addNativeAPI(args1Int, 1, "lyricforge.local_asr_poll", ApiLocalAsrPoll);
     api->addNativeAPI(args1Int, 1, "lyricforge.local_asr_cancel", ApiLocalAsrCancel);
+    api->addNativeAPI(args1Str, 1, "lyricforge.write_lyrics_tag", ApiWriteLyricsTag);
     return 0;
 }
 

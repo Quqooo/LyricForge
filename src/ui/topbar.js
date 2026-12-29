@@ -1,6 +1,7 @@
 // 顶部当前歌曲快捷操作栏组件
 
 import { createBadge, createButton } from "./components.js";
+import { openLyricEditorModal } from "./lyric-editor-modal.js";
 
 const ACTIVE_TASK_STRINGS = {
   running: true,
@@ -172,11 +173,43 @@ export function createTopbar({ publicApi = null, getPublicApi = null, getConfig 
     { variant: "danger" }
   );
 
+  const rightActionsEl = document.createElement("div");
+  rightActionsEl.className = "lf-topbar-actions-right";
+
+  const btnWriteLyrics = createButton("写入歌词", () =>
+    invokeAction((api) => api?.actions?.writeLyricsToFile?.())
+  );
+  const btnEditLyrics = createButton("编辑歌词", () => {
+    transientError = "";
+    const api = ensureSubscribed();
+    const editable = api?.actions?.getEditableLyrics?.();
+    if (!editable || !editable.ok) {
+      transientError = editable?.error || "当前歌曲暂无可编辑的歌词";
+      refresh();
+      return;
+    }
+    openLyricEditorModal({
+      songId: editable.songId,
+      title: editable.title,
+      artist: editable.artist,
+      initialText: editable.text || "",
+      onSave: async (rawText, opts) => {
+        const res = await api?.actions?.saveEditedLyrics?.(rawText, opts);
+        refresh();
+        return res;
+      },
+    });
+  });
+
+  rightActionsEl.appendChild(btnWriteLyrics);
+  rightActionsEl.appendChild(btnEditLyrics);
+
   actionsEl.appendChild(btnGenerate);
   actionsEl.appendChild(btnTranslate);
   actionsEl.appendChild(btnRomanize);
   actionsEl.appendChild(btnRealign);
   actionsEl.appendChild(btnCancel);
+  actionsEl.appendChild(rightActionsEl);
 
   el.appendChild(head);
   el.appendChild(statusEl);
@@ -212,6 +245,10 @@ export function createTopbar({ publicApi = null, getPublicApi = null, getConfig 
       btnRomanize.disabled = true;
       btnRealign.disabled = true;
       btnCancel.disabled = true;
+      btnWriteLyrics.disabled = true;
+      btnEditLyrics.disabled = true;
+      btnWriteLyrics.title = "播放本地音源歌曲后可将逐句歌词写入音频文件元数据";
+      btnEditLyrics.title = "播放歌曲且存在官方或缓存歌词时可手动编辑";
       if (disabledByMaster) {
         statusEl.className = "lf-topbar-status";
         statusEl.textContent = "插件已在通用设置中停用";
@@ -247,11 +284,29 @@ export function createTopbar({ publicApi = null, getPublicApi = null, getConfig 
 
     const anyRunning = activeLabels.length > 0;
     const hasActions = Boolean(api && api.actions);
+    const canEdit = Boolean(st.canEditLyrics || st.hasLyrics || cacheInfo.generated);
+    const canWrite = Boolean(st.isLocalAudio && canEdit);
+
     btnGenerate.disabled = disabledByMaster || !hasActions;
     btnTranslate.disabled = disabledByMaster || !hasActions || !st.hasLyrics;
     btnRomanize.disabled = disabledByMaster || !hasActions || !st.hasLyrics;
     btnRealign.disabled = disabledByMaster || !hasActions || !st.hasLyrics;
     btnCancel.disabled = !hasActions || !anyRunning;
+    btnWriteLyrics.disabled = disabledByMaster || !hasActions || !canWrite;
+    btnEditLyrics.disabled = disabledByMaster || !hasActions || !canEdit;
+
+    if (!st.isLocalAudio) {
+      btnWriteLyrics.title = st.isEncryptedNcm
+        ? "加密的 .ncm 文件不支持写入元数据"
+        : "仅本地音源支持将逐句歌词写入音频文件元数据";
+    } else if (!canEdit) {
+      btnWriteLyrics.title = "当前歌曲暂无可写入的歌词";
+    } else {
+      btnWriteLyrics.title = "将当前逐句歌词写入本地音频文件元数据";
+    }
+    btnEditLyrics.title = canEdit
+      ? "手动编辑当前歌词、逐句时间戳与译文"
+      : "仅在已有官方歌词或生成的缓存歌词时可用";
 
     if (disabledByMaster) {
       statusEl.className = "lf-topbar-status";

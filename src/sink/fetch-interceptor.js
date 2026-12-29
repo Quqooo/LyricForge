@@ -236,9 +236,10 @@ export function installFetchInterceptor(options = {}) {
       const patched = Object.assign({}, data);
       let changed = false;
 
-      // 1. 注入 generated 原词（仅当官方无有效歌词且存在 generated.lrc 时）
+      // 1. 注入 generated 原词（官方无有效歌词时，或用户手动编辑覆盖时）
       // 若 generated 尚未写回时间戳但已有完整 aligned.nla_v3，则即时合成同步 LRC，实现 0ms 回放全量注入
-      if ((noOfficialLyrics || isPureMusic) && cacheDoc.generated?.lrc) {
+      const isManualOverride = Boolean(cacheDoc.generated?.manual && cacheDoc.generated?.lrc);
+      if ((noOfficialLyrics || isPureMusic || isManualOverride) && cacheDoc.generated?.lrc) {
         let genLrc = cacheDoc.generated.lrc;
         const genEntries = parser.parseLrcEntries(genLrc);
         if (
@@ -258,6 +259,10 @@ export function installFetchInterceptor(options = {}) {
           patched.lrc = genLrc;
         } else {
           patched.lrc = { version: 1, lyric: genLrc };
+        }
+        if (isManualOverride) {
+          // 手动修改原词后清空可能失配的官方 yrc，后续若存在匹配的本地对齐缓存会重新注入
+          delete patched.yrc;
         }
         delete patched.nolyric;
         delete patched.uncollected;
@@ -296,10 +301,18 @@ export function installFetchInterceptor(options = {}) {
             (typeof patched.tlyric === "string" ? patched.tlyric : patched?.tlyric?.lyric) ||
             (typeof patched.ytlrc === "string" ? patched.ytlrc : patched?.ytlrc?.lyric) ||
             "";
-          if (!existingT.trim() && cacheDoc.translated?.lines) {
+          const manualTrans = Boolean(cacheDoc.translated?.manual);
+          if (manualTrans && cacheDoc.translated?.cleared) {
+            if (existingT.trim()) {
+              delete patched.tlyric;
+              delete patched.ytlrc;
+              changed = true;
+            }
+          } else if ((manualTrans || !existingT.trim()) && cacheDoc.translated?.lines) {
             const tText = parser.synthesizeLrcFromLines(lrcText, cacheDoc.translated);
             if (tText) {
               patched.tlyric = isCloudShape ? tText : { version: 1, lyric: tText };
+              if (manualTrans) delete patched.ytlrc;
               changed = true;
             }
           }
@@ -310,10 +323,18 @@ export function installFetchInterceptor(options = {}) {
               ? patched.yromalrc
               : patched?.yromalrc?.lyric) ||
             "";
-          if (!existingR.trim() && cacheDoc.romanized?.lines) {
+          const manualRoman = Boolean(cacheDoc.romanized?.manual);
+          if (manualRoman && cacheDoc.romanized?.cleared) {
+            if (existingR.trim()) {
+              delete patched.romalrc;
+              delete patched.yromalrc;
+              changed = true;
+            }
+          } else if ((manualRoman || !existingR.trim()) && cacheDoc.romanized?.lines) {
             const rText = parser.synthesizeLrcFromLines(lrcText, cacheDoc.romanized);
             if (rText) {
               patched.romalrc = isCloudShape ? rText : { version: 1, lyric: rText };
+              if (manualRoman) delete patched.yromalrc;
               changed = true;
             }
           }

@@ -691,6 +691,55 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
     });
   }
 
+  function applyEditedLyrics(songId, editedLines, unsynced = false) {
+    if (disposed || !Array.isArray(editedLines) || editedLines.length === 0) return null;
+    const sid = String(songId || resolveCurrentSongId() || "0");
+    flushCharPatches(sid);
+
+    const isUnsynced = Boolean(unsynced);
+    const cleanRows = sanitizeRowsForRnp(editedLines, isUnsynced);
+    if (cleanRows.length === 0) return null;
+
+    if (getRnpLyricsApi() && tryRnpReplace(sid, cleanRows, isUnsynced)) {
+      const nextCur = typeof window !== "undefined" ? window.currentLyrics : null;
+      if (nextCur) {
+        dispatchLbnOnly(nextCur, false);
+      }
+      if (typeof onMutated === "function") {
+        onMutated({ type: "edited", songId: sid, unsynced: isUnsynced, lineCount: cleanRows.length });
+      }
+      return nextCur || {
+        songId: sid,
+        hash: `${sid}-lfedit-${Date.now()}`,
+        lyrics: cleanRows,
+        unsynced: isUnsynced,
+        amend: false,
+      };
+    }
+
+    const updated = {
+      songId: sid,
+      hash: `${sid}-lfedit-${Date.now()}`,
+      lyrics: cleanRows,
+      unsynced: isUnsynced,
+      amend: false,
+    };
+
+    selfEmittedDetails.add(updated);
+    if (typeof window !== "undefined") {
+      window.currentLyrics = updated;
+    }
+    if (typeof document !== "undefined") {
+      document.dispatchEvent(new CustomEvent("lyrics-updated", { detail: updated }));
+      dispatchLbnOnly(updated, false);
+    }
+
+    if (typeof onMutated === "function") {
+      onMutated({ type: "edited", songId: sid, unsynced: isUnsynced, lineCount: cleanRows.length });
+    }
+    return updated;
+  }
+
   function restoreCachedOverlay(detail, cacheDoc, options = {}) {
     if (disposed || !detail || !Array.isArray(detail.lyrics) || !cacheDoc) return false;
     const lyrics = detail.lyrics;
@@ -802,6 +851,7 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
     applyAlignedWords,
     streamGeneratedLyrics,
     applyGeneratedLyrics,
+    applyEditedLyrics,
     restoreCachedOverlay,
     handleLbnLyricsUpdated,
     clearCharBuffer,
