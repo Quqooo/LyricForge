@@ -182,7 +182,7 @@ export function updateSongCacheBranch(songId, mutatorFn) {
   return tracked;
 }
 
-const CACHE_BRANCH_KEYS = ["generated", "aligned", "preAligned", "translated", "romanized"];
+const CACHE_BRANCH_KEYS = ["generated", "aligned", "preAligned", "translated", "romanized", "amll"];
 
 function hasAnyBranchData(doc) {
   for (let i = 0; i < CACHE_BRANCH_KEYS.length; i++) {

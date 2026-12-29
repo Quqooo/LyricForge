@@ -21,8 +21,9 @@
 - **省时省流**：共用同一模型且同时开启翻译与音译时自动合并为单次请求；也可为音译单独指定模型。
 - **高度可定制**：支持自定义提示词来决定翻译风格与目标语言，也可选附带音频辅助大模型理解歌曲情绪与语境。
 
-### 3. 逐字对齐与实时显示
+### 3. 逐字对齐、AMLL 词库与实时显示
 - **双对齐模型**：默认采用轻量高速的 **NLA v3**（~8.6 MB，支持中 / 粤 / 英 / 日歌词，可为无时间轴歌词生成逐字时间轴并自动纠正整首偏移）；也可选用 **SenseVoice-small**（支持韩语）。
+- **AMLL 逐字歌词库（可选）**：支持接入开源社区维护的 AMLL TTML 逐字歌词库（默认关闭），可自由切换「官方优先 / AMLL 优先」、「是否优先于本地逐字对齐」以及背景人声展示方式（忽略 / 括号附在行尾 / 拆为独立行），并支持多镜像源与自定义模板。
 - **自然保留间奏**：保留歌词中的间奏空行；若前一句演唱尾音占用到下一段间奏，会自动缩减间奏时长，仅在完全占用时才移除。
 - **即刻上屏与秒开缓存**：生成、翻译、音译与对齐结果会实时推送显示（在 `RNPN-Native` 下支持逐字流式上屏，其余歌词插件自动按句更新）；切歌空闲时可预对齐下一首，命中本地缓存后切回秒开。
 
@@ -128,6 +129,7 @@ window.LyricForge = {
 感谢以下开源项目与社区生态提供的支持：
 
 - [cwuom/NeriPlayer](https://github.com/cwuom/NeriPlayer)（GPL-3.0）：提供 NLA v3 逐字对齐与 NVS 人声分离核心算法与模型。
+- [amll-dev/amll-ttml-db](https://github.com/amll-dev/amll-ttml-db)（CC0-1.0）：提供开源社区精校 TTML 逐字歌词库。
 - [toots/shine](https://github.com/toots/shine)（LGPL-2.0）与 [mackron/miniaudio](https://github.com/mackron/miniaudio)（MIT-0）：提供本地音频编解码与重采样支持。
 - [microsoft/onnxruntime](https://github.com/microsoft/onnxruntime)（MIT）与 [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)：提供本地离线语音识别与语音检测模型及推理引擎支持。
 - BetterNCM 及相关网易云音乐歌词插件生态。

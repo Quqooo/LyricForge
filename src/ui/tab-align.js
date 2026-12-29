@@ -7,7 +7,20 @@ import {
   createGlassSelect,
   createRow,
   createSwitch,
+  createTextInput,
 } from "./components.js";
+import { AMLL_MIRROR_OPTIONS } from "../amll/index.js";
+
+const AMLL_BG_VOCAL_OPTIONS = [
+  { value: "ignore", label: "忽略背景人声" },
+  { value: "inline", label: "以括号附在行尾" },
+  { value: "separate", label: "拆为独立行" },
+];
+
+const AMLL_PRIORITY_DESCS = {
+  official: "官方已有逐字歌词时保持官方不变；官方缺失逐字或无歌词时采用 AMLL 词库",
+  amll: "只要 AMLL 词库命中，优先采用 AMLL 精校逐字、译文与音译（手动编辑始终优先）",
+};
 
 function formatMB(bytes) {
   return `${((Number(bytes) || 0) / 1048576).toFixed(1)} MB`;
@@ -39,6 +52,20 @@ export function createAlignTab({
         align: Object.assign({}, cur.align || {}, alignPatch),
       }) ||
       Object.assign({}, cur, { align: Object.assign({}, cur.align || {}, alignPatch) });
+    saveConfig?.();
+    if (events && typeof events.emit === "function") {
+      events.emit("config-changed", next);
+    }
+    return next;
+  }
+
+  function saveAmllPatch(amllPatch) {
+    const cur = (typeof getConfig === "function" ? getConfig() : null) || {};
+    const next =
+      updateConfig?.({
+        amll: Object.assign({}, cur.amll || {}, amllPatch),
+      }) ||
+      Object.assign({}, cur, { amll: Object.assign({}, cur.amll || {}, amllPatch) });
     saveConfig?.();
     if (events && typeof events.emit === "function") {
       events.emit("config-changed", next);
@@ -281,6 +308,130 @@ export function createAlignTab({
   cardSched.el.appendChild(notePerfMoved);
   el.appendChild(cardSched.el);
 
+  // ── 卡片 3：AMLL 逐字歌词库 ────────────────────────────────────────────────
+  const amllCfg = cfg.amll || {};
+  const cardAmll = createCard("AMLL 逐字歌词库");
+
+  const amllDetailsWrap = document.createElement("div");
+  amllDetailsWrap.className = "lf-collapse" + (amllCfg.enabled ? "" : " is-hidden");
+
+  const swAmllEnabled = createSwitch(Boolean(amllCfg.enabled), (checked) => {
+    saveAmllPatch({ enabled: checked });
+    amllDetailsWrap.classList.toggle("is-hidden", !checked);
+  });
+  const rowAmllEnabled = createRow(
+    "使用 AMLL 词库",
+    "按网易云歌曲 ID 获取 AMLL 开源 TTML 逐字歌词库中的精校逐字、译文与音译",
+    swAmllEnabled.el
+  );
+
+  // 官方 / AMLL 优先级分段切换（默认官方优先）
+  const amllPriorityGroup = document.createElement("div");
+  amllPriorityGroup.className = "lf-seg-group";
+  const amllPriorityBtns = new Map();
+  const priorityItems = [
+    { value: "official", label: "官方优先" },
+    { value: "amll", label: "AMLL 优先" },
+  ];
+  let rowAmllPriority = null;
+
+  function syncPriorityVisual(val) {
+    const active = val === "amll" ? "amll" : "official";
+    amllPriorityBtns.forEach((btn, k) => {
+      btn.classList.toggle("active", k === active);
+    });
+    if (rowAmllPriority) {
+      rowAmllPriority.setDesc(AMLL_PRIORITY_DESCS[active]);
+    }
+  }
+
+  for (let i = 0; i < priorityItems.length; i++) {
+    const it = priorityItems[i];
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "lf-seg-btn";
+    btn.textContent = it.label;
+    btn.addEventListener("click", () => {
+      saveAmllPatch({ priority: it.value });
+      syncPriorityVisual(it.value);
+    });
+    amllPriorityBtns.set(it.value, btn);
+    amllPriorityGroup.appendChild(btn);
+  }
+  const initPriority = amllCfg.priority === "amll" ? "amll" : "official";
+  rowAmllPriority = createRow(
+    "官方与 AMLL 优先级",
+    AMLL_PRIORITY_DESCS[initPriority],
+    amllPriorityGroup
+  );
+  syncPriorityVisual(initPriority);
+
+  const swAmllPreferAlign = createSwitch(amllCfg.preferOverAlign !== false, (checked) => {
+    saveAmllPatch({ preferOverAlign: checked });
+  });
+  const rowAmllPreferAlign = createRow(
+    "优先于本地逐字对齐",
+    "开启时优先使用 AMLL 词库的逐字时间轴，未命中再运行本地对齐模型；关闭时优先使用本地对齐",
+    swAmllPreferAlign.el
+  );
+
+  const amllBgSelect = createGlassSelect(
+    AMLL_BG_VOCAL_OPTIONS,
+    amllCfg.bgVocalMode || "ignore",
+    (val) => {
+      saveAmllPatch({ bgVocalMode: val });
+    },
+    { width: "220px" }
+  );
+  const rowAmllBgVocal = createRow(
+    "背景人声处理",
+    "控制 TTML 歌词中背景和声轨的展示方式，切换后对已缓存歌曲立即生效",
+    amllBgSelect.el
+  );
+
+  const amllCustomCollapse = document.createElement("div");
+  amllCustomCollapse.className =
+    "lf-collapse" + (amllCfg.mirror === "custom" ? "" : " is-hidden");
+
+  const amllMirrorSelect = createGlassSelect(
+    AMLL_MIRROR_OPTIONS,
+    amllCfg.mirror || "dimeta",
+    (val) => {
+      saveAmllPatch({ mirror: val });
+      amllCustomCollapse.classList.toggle("is-hidden", val !== "custom");
+    },
+    { width: "240px" }
+  );
+  const rowAmllMirror = createRow(
+    "词库镜像源",
+    "优先使用所选镜像拉取，遇网络异常时自动尝试备用镜像（遵循通用页代理设置）",
+    amllMirrorSelect.el
+  );
+
+  const amllCustomUrlInput = createTextInput({
+    value: amllCfg.customUrlTemplate || "",
+    placeholder: "https://example.com/ncm-lyrics/{id}.ttml",
+    onCommit: (val) => {
+      saveAmllPatch({ customUrlTemplate: val.trim() });
+    },
+  });
+  const rowAmllCustomUrl = createRow(
+    "自定义镜像模板",
+    "使用 {id} 作为网易云歌曲 ID 占位符",
+    amllCustomUrlInput.el
+  );
+  amllCustomCollapse.appendChild(rowAmllCustomUrl.el);
+
+  amllDetailsWrap.appendChild(rowAmllPriority.el);
+  amllDetailsWrap.appendChild(rowAmllPreferAlign.el);
+  amllDetailsWrap.appendChild(rowAmllBgVocal.el);
+  amllDetailsWrap.appendChild(rowAmllMirror.el);
+  amllDetailsWrap.appendChild(amllCustomCollapse);
+
+  cardAmll.el.appendChild(rowAmllEnabled.el);
+  cardAmll.el.appendChild(amllDetailsWrap);
+  el.appendChild(cardAmll.el);
+
   function refreshStatus() {
     if (!nativeBridge?.checkNativeAvailable?.()) {
       modelBadge.set("需重启加载原生 DLL", "warn");
@@ -382,6 +533,18 @@ export function createAlignTab({
     swEnabled.setChecked(latestAlign.enabled !== false);
     swPreAlign.setChecked(latestAlign.preAlignNext !== false);
     swAutoFix.setChecked(latestAlign.autoFixLrcOffset !== false);
+
+    const latestAmll = latestCfg.amll || {};
+    const amllOn = Boolean(latestAmll.enabled);
+    swAmllEnabled.setChecked(amllOn);
+    amllDetailsWrap.classList.toggle("is-hidden", !amllOn);
+    syncPriorityVisual(latestAmll.priority === "amll" ? "amll" : "official");
+    swAmllPreferAlign.setChecked(latestAmll.preferOverAlign !== false);
+    amllBgSelect.setValue(latestAmll.bgVocalMode || "ignore");
+    const amllMirror = latestAmll.mirror || "dimeta";
+    amllMirrorSelect.setValue(amllMirror);
+    amllCustomCollapse.classList.toggle("is-hidden", amllMirror !== "custom");
+    amllCustomUrlInput.setValue(latestAmll.customUrlTemplate || "");
 
     refreshStatus();
   }

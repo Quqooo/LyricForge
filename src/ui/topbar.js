@@ -72,6 +72,7 @@ export function createTopbar({ publicApi = null, getPublicApi = null, getConfig 
   const badgePure = createBadge("纯音乐", "warn");
   const badgeUnsynced = createBadge("无时间轴", "muted");
   const badgeKaraoke = createBadge("原生逐字", "ok");
+  const badgeAmll = createBadge("AMLL", "ok");
 
   const badgeGen = createBadge("已生成", "muted");
   const badgeAlign = createBadge("已对齐", "muted");
@@ -81,10 +82,12 @@ export function createTopbar({ publicApi = null, getPublicApi = null, getConfig 
   badgePure.el.style.display = "none";
   badgeUnsynced.el.style.display = "none";
   badgeKaraoke.el.style.display = "none";
+  badgeAmll.el.style.display = "none";
 
   chipGroup.appendChild(badgePure.el);
   chipGroup.appendChild(badgeUnsynced.el);
   chipGroup.appendChild(badgeKaraoke.el);
+  chipGroup.appendChild(badgeAmll.el);
   chipGroup.appendChild(badgeGen.el);
   chipGroup.appendChild(badgeAlign.el);
   chipGroup.appendChild(badgeTrans.el);
@@ -240,6 +243,7 @@ export function createTopbar({ publicApi = null, getPublicApi = null, getConfig 
       badgePure.el.style.display = "none";
       badgeUnsynced.el.style.display = "none";
       badgeKaraoke.el.style.display = "none";
+      badgeAmll.el.style.display = "none";
       badgeGen.set("已生成", "muted");
       badgeAlign.set("已对齐", "muted");
       badgeTrans.set("已译", "muted");
@@ -273,6 +277,7 @@ export function createTopbar({ publicApi = null, getPublicApi = null, getConfig 
     badgeKaraoke.el.style.display = st.hasKaraoke ? "" : "none";
 
     const cacheInfo = st.cache || {};
+    badgeAmll.el.style.display = cacheInfo.amll ? "" : "none";
     badgeGen.set("已生成", cacheInfo.generated ? "ok" : "muted");
     badgeAlign.set("已对齐", cacheInfo.aligned ? "ok" : "muted");
     badgeTrans.set("已译", cacheInfo.translated ? "ok" : "muted");
@@ -292,6 +297,7 @@ export function createTopbar({ publicApi = null, getPublicApi = null, getConfig 
     const hasActions = Boolean(api && api.actions);
     const hasSongCache = Boolean(
       st.hasSongCache ||
+        cacheInfo.amll ||
         cacheInfo.generated ||
         cacheInfo.aligned ||
         cacheInfo.translated ||

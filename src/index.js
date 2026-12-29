@@ -28,6 +28,11 @@ import { installPublicApi } from "./sink/public-api.js";
 import { createTranslator } from "./llm/translator.js";
 import { createGenerator } from "./llm/generator.js";
 import { createAlignController } from "./align/index.js";
+import {
+  createAmllClient,
+  isValidNcmNumericSongId,
+  parseAmllTtml,
+} from "./amll/index.js";
 import { injectStyleSheet, buildConfigUI } from "./ui/index.js";
 
 export function isPluginEnabled(cfgOverride = null) {
@@ -107,6 +112,7 @@ function createStateStore({ events }) {
       romanized: Boolean(
         doc?.romanized?.lines && Object.keys(doc.romanized.lines).length > 0
       ),
+      amll: Boolean(doc?.amll?.ttml),
     };
     const localAudio = songId
       ? nativeBridge.resolveLocalAudioFile(songId)
@@ -223,9 +229,13 @@ let stateStore = null;
 let translator = null;
 let generator = null;
 let align = null;
+let amllClient = null;
 let publicApi = null;
+let lastAmllBgMode = "";
+let lastAmllMirrorSig = "";
 
 const generatingSongs = new Set();
+const amllAppliedSongs = new Map(); // songId -> bgVocalMode signature
 
 export function createGeneratePipelineRunner({
   getConfig: getCfgFn,
@@ -523,6 +533,202 @@ function resolveDisplayedLyricsForSong(songId, cacheDoc = null) {
   return null;
 }
 
+function isLocalAlignModelReady(cfg) {
+  if (cfg?.align?.enabled === false) return false;
+  if (!nativeBridge.isNativeAvailable() && !nativeBridge.checkNativeAvailable()) return false;
+  const st = nativeBridge.nativeCallJson("lyricforge.status");
+  return Boolean(st && st.modelReady);
+}
+
+function buildAmllLinesForConfig(ttmlXml, amllCfg) {
+  const parsed = parseAmllTtml(ttmlXml, {
+    bgVocalMode: amllCfg?.bgVocalMode || "ignore",
+  });
+  if (!parsed.ok || !parsed.lines.length) return null;
+  const preferOverAlign = amllCfg?.preferOverAlign !== false;
+  const keepKaraoke = parsed.hasKaraoke && (preferOverAlign || amllCfg?.priority === "amll");
+  const lines = keepKaraoke
+    ? parsed.lines
+    : parsed.lines.map((l) => {
+        const copy = Object.assign({}, l);
+        delete copy.dynamicLyric;
+        delete copy.dynamicLyricTime;
+        return copy;
+      });
+  return {
+    lines,
+    hasKaraoke: keepKaraoke,
+    parsed,
+  };
+}
+
+function continuePipelineAfterLyrics(songId, activeDetail, { skipAlign = false } = {}) {
+  if (!initialized || !isPluginEnabled()) return;
+  if (songId && nativeBridge.getPlayingSongId() && nativeBridge.getPlayingSongId() !== songId) {
+    return;
+  }
+
+  // 检查自动生成（空歌词且非纯音乐）
+  maybeTriggerAutoGenerate(songId, activeDetail?.lyrics);
+
+  // 交由对齐控制器
+  if (!skipAlign) {
+    align?.handleLyricsUpdated?.(activeDetail);
+  }
+
+  // 交由翻译/音译控制器（正向外语判定，自动模式忽略纯音乐；含本地曲命中 generated 缓存后的补译检查）
+  const translateDetail =
+    typeof window !== "undefined" &&
+    window.currentLyrics &&
+    Array.isArray(window.currentLyrics.lyrics) &&
+    window.currentLyrics.lyrics.length > 0 &&
+    (!window.currentLyrics.songId || String(window.currentLyrics.songId) === songId)
+      ? window.currentLyrics
+      : activeDetail;
+  const cfg = getConfig();
+  if (
+    translator &&
+    songId &&
+    songId !== "0" &&
+    Array.isArray(translateDetail?.lyrics) &&
+    translateDetail.lyrics.length > 0 &&
+    (cfg.translate.autoTranslate || cfg.translate.autoRomanize)
+  ) {
+    const foreign = parser.detectForeignLyrics(translateDetail.lyrics, {
+      threshold: cfg.translate.foreignLineThreshold,
+    });
+    if (!foreign.isPureMusic && foreign.isForeign) {
+      const needTranslate = Boolean(
+        cfg.translate.autoTranslate && !parser.hasOfficialTranslation(translateDetail.lyrics)
+      );
+      const needRomanize = Boolean(
+        cfg.translate.autoRomanize && !parser.hasOfficialRomanization(translateDetail.lyrics)
+      );
+      if (needTranslate || needRomanize) {
+        translator.translateTrack({
+          songId,
+          detail: translateDetail,
+          force: false,
+          needTranslate,
+          needRomanize,
+        });
+      }
+    }
+  }
+
+  stateStore?.notify?.();
+}
+
+function shouldAttemptAmll(songId, activeDetail, cacheDoc, cfg) {
+  const amllCfg = cfg?.amll || {};
+  if (!amllCfg.enabled) return false;
+  if (!isValidNcmNumericSongId(songId)) return false;
+  // 手动编辑版本始终拥有最高优先级，不被 AMLL 覆盖
+  if (cacheDoc?.generated?.manual && cacheDoc?.generated?.lrc) return false;
+
+  const lyrics = Array.isArray(activeDetail?.lyrics) ? activeDetail.lyrics : [];
+  const hasValidLyrics = lyrics.some(
+    (l) => !parser.isBlankOrInterludeLine(l) && !parser.isLyricMetadata(l.originalLyric)
+  );
+  const hasKaraoke = lyrics.some(
+    (l) => Array.isArray(l?.dynamicLyric) && l.dynamicLyric.length > 0
+  );
+
+  const priority = amllCfg.priority === "amll" ? "amll" : "official";
+  const preferOverAlign = amllCfg.preferOverAlign !== false;
+
+  if (priority === "amll") {
+    return true;
+  }
+  // 官方优先模式：官方已有逐字时保持官方不变
+  if (hasValidLyrics && hasKaraoke) {
+    return false;
+  }
+  if (!hasValidLyrics) {
+    return true;
+  }
+  if (preferOverAlign) {
+    return true;
+  }
+  // 不优先于本地逐字时，仅在本地对齐关闭或模型未就绪时回退 AMLL
+  return !isLocalAlignModelReady(cfg);
+}
+
+function tryApplyAmllAndContinue(songId, activeDetail, cacheDoc, cfg) {
+  const amllCfg = cfg?.amll || {};
+  const modeSig = `${amllCfg.bgVocalMode || "ignore"}:${amllCfg.preferOverAlign !== false ? "1" : "0"}:${amllCfg.priority || "official"}`;
+
+  const applyTtmlPayload = (ttmlXml, fromCache) => {
+    const built = buildAmllLinesForConfig(ttmlXml, amllCfg);
+    if (!built) return false;
+    const applied = sink.applyEditedLyrics(songId, built.lines, false);
+    if (!applied) return false;
+    amllAppliedSongs.set(songId, modeSig);
+    const skipAlign = Boolean(built.hasKaraoke && amllCfg.preferOverAlign !== false);
+    stateStore?.setHint?.(
+      built.hasKaraoke
+        ? (fromCache ? "已加载缓存的 AMLL 逐字歌词" : "已从 AMLL 词库加载逐字歌词")
+        : "已从 AMLL 词库加载歌词",
+      songId
+    );
+    continuePipelineAfterLyrics(songId, applied, { skipAlign });
+    return true;
+  };
+
+  if (cacheDoc?.amll?.ttml) {
+    if (amllAppliedSongs.get(songId) === modeSig) {
+      const hasKaraoke = Array.isArray(activeDetail?.lyrics) &&
+        activeDetail.lyrics.some((l) => Array.isArray(l?.dynamicLyric) && l.dynamicLyric.length > 0);
+      continuePipelineAfterLyrics(songId, activeDetail, {
+        skipAlign: Boolean(hasKaraoke && amllCfg.preferOverAlign !== false),
+      });
+      return;
+    }
+    if (applyTtmlPayload(cacheDoc.amll.ttml, true)) {
+      return;
+    }
+  }
+
+  if (!amllClient) {
+    continuePipelineAfterLyrics(songId, activeDetail, { skipAlign: false });
+    return;
+  }
+
+  amllClient
+    .fetchTrackTtml(songId)
+    .then(async (res) => {
+      if (!initialized || !isPluginEnabled()) return;
+      if (nativeBridge.getPlayingSongId() && nativeBridge.getPlayingSongId() !== songId) return;
+      if (res && res.cancelled) return;
+
+      if (res && res.ok && res.ttml) {
+        const latestCfg = getConfig();
+        if (!latestCfg?.amll?.enabled) {
+          continuePipelineAfterLyrics(songId, activeDetail, { skipAlign: false });
+          return;
+        }
+        await cache.updateSongCacheBranch(songId, (doc) => {
+          const next = doc || { v: 2, songId };
+          next.amll = {
+            ttml: res.ttml,
+            mirror: res.mirror || latestCfg.amll.mirror || "dimeta",
+            savedAt: Date.now(),
+          };
+          return next;
+        });
+        if (nativeBridge.getPlayingSongId() && nativeBridge.getPlayingSongId() !== songId) return;
+        if (applyTtmlPayload(res.ttml, false)) {
+          return;
+        }
+      }
+
+      continuePipelineAfterLyrics(songId, activeDetail, { skipAlign: false });
+    })
+    .catch(() => {
+      continuePipelineAfterLyrics(songId, activeDetail, { skipAlign: false });
+    });
+}
+
 function handleLyricsUpdated(ev) {
   const detail = ev?.detail || (typeof window !== "undefined" ? window.currentLyrics : null);
   if (!detail || !sink || sink.isSelfEmitted(detail)) return;
@@ -540,10 +746,11 @@ function handleLyricsUpdated(ev) {
   if (songId && generatingSongs.has(songId)) return;
 
   let activeDetail = detail;
+  let cacheDoc = null;
 
   // 本地曲目或绕过 fetch 场景：从 v2 缓存补全 generated / manual / translated / romanized
   if (songId && songId !== "0") {
-    const cacheDoc = cache.readSongCache(songId);
+    cacheDoc = cache.readSongCache(songId);
     if (cacheDoc) {
       const hasValid =
         Array.isArray(detail.lyrics) &&
@@ -583,53 +790,13 @@ function handleLyricsUpdated(ev) {
     }
   }
 
-  // 检查自动生成（空歌词且非纯音乐）
-  maybeTriggerAutoGenerate(songId, activeDetail.lyrics);
-
-  // 交由对齐控制器
-  align?.handleLyricsUpdated?.(activeDetail);
-
-  // 交由翻译/音译控制器（正向外语判定，自动模式忽略纯音乐；含本地曲命中 generated 缓存后的补译检查）
-  const translateDetail =
-    typeof window !== "undefined" &&
-    window.currentLyrics &&
-    Array.isArray(window.currentLyrics.lyrics) &&
-    window.currentLyrics.lyrics.length > 0 &&
-    (!window.currentLyrics.songId || String(window.currentLyrics.songId) === songId)
-      ? window.currentLyrics
-      : activeDetail;
   const cfg = getConfig();
-  if (
-    translator &&
-    songId &&
-    songId !== "0" &&
-    Array.isArray(translateDetail.lyrics) &&
-    translateDetail.lyrics.length > 0 &&
-    (cfg.translate.autoTranslate || cfg.translate.autoRomanize)
-  ) {
-    const foreign = parser.detectForeignLyrics(translateDetail.lyrics, {
-      threshold: cfg.translate.foreignLineThreshold,
-    });
-    if (!foreign.isPureMusic && foreign.isForeign) {
-      const needTranslate = Boolean(
-        cfg.translate.autoTranslate && !parser.hasOfficialTranslation(translateDetail.lyrics)
-      );
-      const needRomanize = Boolean(
-        cfg.translate.autoRomanize && !parser.hasOfficialRomanization(translateDetail.lyrics)
-      );
-      if (needTranslate || needRomanize) {
-        translator.translateTrack({
-          songId,
-          detail: translateDetail,
-          force: false,
-          needTranslate,
-          needRomanize,
-        });
-      }
-    }
+  if (songId && songId !== "0" && shouldAttemptAmll(songId, activeDetail, cacheDoc, cfg)) {
+    tryApplyAmllAndContinue(songId, activeDetail, cacheDoc, cfg);
+    return;
   }
 
-  stateStore?.notify?.();
+  continuePipelineAfterLyrics(songId, activeDetail, { skipAlign: false });
 }
 
 function handleLbnLyricsUpdated(ev) {
@@ -647,6 +814,7 @@ function onTrackChanged(nextSongId) {
   if (prevId && prevId !== activeSongTrackId) {
     translator?.cancelSong?.(prevId);
     generator?.cancelSong?.(prevId);
+    amllClient?.cancelSong?.(prevId);
     align?.stopAll?.();
     sink?.clearCharBuffer?.();
   }
@@ -699,8 +867,10 @@ function cancelAllActiveWork(songIdOverride = "") {
   if (sid) {
     translator?.cancelSong?.(sid);
     generator?.cancelSong?.(sid);
+    amllClient?.cancelSong?.(sid);
   }
   generator?.cancelAll?.();
+  amllClient?.cancelAll?.();
   align?.stopAll?.();
   sink?.clearCharBuffer?.();
   if (nativeBridge.isNativeAvailable()) {
@@ -738,7 +908,9 @@ function cleanupOnUnload() {
     if (activeSongTrackId) {
       translator?.cancelSong?.(activeSongTrackId);
       generator?.cancelSong?.(activeSongTrackId);
+      amllClient?.cancelSong?.(activeSongTrackId);
     }
+    amllClient?.cancelAll?.();
     align?.stopAll?.();
     sink?.dispose?.();
     events?.clear?.();
@@ -764,14 +936,23 @@ if (typeof plugin !== "undefined" && typeof plugin.onLoad === "function") {
       getCurrentSongMeta: nativeBridge.getPlayingSongMeta,
       onMetaRecorded(songId, flags) {
         if (!initialized || !isPluginEnabled()) return;
+        if (nativeBridge.getPlayingSongId() !== String(songId)) return;
+        const curCfg = getConfig();
         if (
           flags &&
           !flags.isPureMusic &&
-          (flags.noOfficialLyrics || flags.code400 || flags.uncollected) &&
-          getConfig()?.generate?.auto &&
-          nativeBridge.getPlayingSongId() === String(songId)
+          (flags.noOfficialLyrics || flags.code400 || flags.uncollected)
         ) {
-          maybeTriggerAutoGenerate(songId);
+          if (curCfg?.amll?.enabled && isValidNcmNumericSongId(songId)) {
+            const doc = cache.readSongCache(songId);
+            if (!doc?.generated?.lrc) {
+              tryApplyAmllAndContinue(String(songId), { songId: String(songId), lyrics: [] }, doc, curCfg);
+              return;
+            }
+          }
+          if (curCfg?.generate?.auto) {
+            maybeTriggerAutoGenerate(songId);
+          }
         }
       },
     });
@@ -817,12 +998,40 @@ if (typeof plugin !== "undefined" && typeof plugin.onLoad === "function") {
     events.on("config-changed", (nextCfg) => {
       const effectiveCfg = nextCfg || getConfig();
       nativeBridge.syncNativeConfig(effectiveCfg, getPaths());
+      const nextMirrorSig = `${effectiveCfg?.amll?.mirror || "dimeta"}|${effectiveCfg?.amll?.customUrlTemplate || ""}`;
+      if (nextMirrorSig !== lastAmllMirrorSig) {
+        lastAmllMirrorSig = nextMirrorSig;
+        amllClient?.clearNegativeCache?.();
+      }
+      const nextBgMode = String(effectiveCfg?.amll?.bgVocalMode || "ignore");
+      const bgChanged = lastAmllBgMode && nextBgMode !== lastAmllBgMode;
+      lastAmllBgMode = nextBgMode;
+
       if (!isPluginEnabled(effectiveCfg)) {
         cancelAllActiveWork(nativeBridge.getPlayingSongId());
       } else {
+        // 若正在播放的歌曲已缓存 AMLL TTML 且切换了背景人声模式，即时重解析并刷新显示
+        if (bgChanged && effectiveCfg?.amll?.enabled) {
+          const sid = nativeBridge.getPlayingSongId();
+          const doc = sid ? cache.readSongCache(sid) : null;
+          if (doc?.amll?.ttml && !doc?.generated?.manual) {
+            const built = buildAmllLinesForConfig(doc.amll.ttml, effectiveCfg.amll);
+            if (built) {
+              sink.applyEditedLyrics(sid, built.lines, false);
+            }
+          }
+        }
         stateStore?.notify?.();
       }
     });
+
+    amllClient = createAmllClient({
+      getConfig,
+      nativeBridge,
+    });
+    const initCfg = getConfig();
+    lastAmllBgMode = String(initCfg?.amll?.bgVocalMode || "ignore");
+    lastAmllMirrorSig = `${initCfg?.amll?.mirror || "dimeta"}|${initCfg?.amll?.customUrlTemplate || ""}`;
 
     translator = createTranslator({
       getConfig,
@@ -896,6 +1105,9 @@ if (typeof plugin !== "undefined" && typeof plugin.onLoad === "function") {
         }
         translator?.cancelSong?.(sid);
         generator?.cancelSong?.(sid);
+        amllClient?.cancelSong?.(sid);
+        amllClient?.clearNegativeCache?.(sid);
+        amllAppliedSongs.delete(sid);
         align?.stopAll?.();
         sink?.clearCharBuffer?.();
 
@@ -985,6 +1197,9 @@ if (typeof plugin !== "undefined" && typeof plugin.onLoad === "function") {
         // 先停止旧的进行中任务，防止异步回写覆盖刚刚保存的手动修订
         translator?.cancelSong?.(sid);
         generator?.cancelSong?.(sid);
+        amllClient?.cancelSong?.(sid);
+        amllClient?.clearNegativeCache?.(sid);
+        amllAppliedSongs.delete(sid);
         align?.stopAll?.();
         sink?.clearCharBuffer?.();
 

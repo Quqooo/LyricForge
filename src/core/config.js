@@ -84,6 +84,14 @@ export const DEFAULT_CONFIG = {
     numThreads: 2,            // 1..4
     idleUnloadMin: 5,         // 1..30
   },
+  amll: {
+    enabled: false,           // 是否启用 AMLL 逐字歌词库（默认否）
+    preferOverAlign: true,    // 是否优先于本地逐字对齐（默认是）
+    priority: "official",     // "official" | "amll"（官方与 AMLL 优先级，默认官方）
+    bgVocalMode: "ignore",    // "ignore" | "inline" | "separate"（背景人声处理，默认忽略）
+    mirror: "dimeta",         // "dimeta" | "bikonoo" | "gbclstudio" | "github" | "custom"
+    customUrlTemplate: "",    // 自定义镜像 URL 模板（包含 {id} 占位符）
+  },
 };
 
 function isPlainObject(val) {
@@ -271,6 +279,20 @@ function normalizeConfig(cfg) {
   }
   merged.align.numThreads = Math.min(4, Math.max(1, Math.round(Number(merged.align.numThreads) || 2)));
   merged.align.idleUnloadMin = Math.min(30, Math.max(1, Math.round(Number(merged.align.idleUnloadMin) || 5)));
+
+  merged.amll = isPlainObject(merged.amll) ? merged.amll : deepClone(DEFAULT_CONFIG.amll);
+  merged.amll.enabled = Boolean(merged.amll.enabled);
+  merged.amll.preferOverAlign = merged.amll.preferOverAlign !== false;
+  if (!["official", "amll"].includes(merged.amll.priority)) {
+    merged.amll.priority = "official";
+  }
+  if (!["ignore", "inline", "separate"].includes(merged.amll.bgVocalMode)) {
+    merged.amll.bgVocalMode = "ignore";
+  }
+  if (!["dimeta", "bikonoo", "gbclstudio", "github", "custom"].includes(merged.amll.mirror)) {
+    merged.amll.mirror = "dimeta";
+  }
+  merged.amll.customUrlTemplate = String(merged.amll.customUrlTemplate || "").trim();
 
   return merged;
 }

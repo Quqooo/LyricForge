@@ -5,6 +5,7 @@ import * as defaultParser from "../core/lyric-parser.js";
 import * as defaultCache from "../core/cache.js";
 import { getConfig as defaultGetConfig } from "../core/config.js";
 import { getActiveProfile } from "../core/models.js";
+import { parseAmllTtml } from "../amll/index.js";
 
 const MAX_META_FLAGS = 200;
 const songMetaFlags = new Map();
@@ -236,10 +237,64 @@ export function installFetchInterceptor(options = {}) {
       const patched = Object.assign({}, data);
       let changed = false;
 
+      // 0. 注入已缓存的 AMLL TTML 歌词（手动编辑优先于 AMLL；遵从官方/AMLL 优先级与逐字优先级）
+      const isManualOverride = Boolean(cacheDoc.generated?.manual && cacheDoc.generated?.lrc);
+      const amllCfg = cfg?.amll || {};
+      let appliedAmll = false;
+      if (!isManualOverride && amllCfg.enabled && cacheDoc.amll?.ttml) {
+        const rawExistingYrc =
+          typeof patched.yrc === "string" ? patched.yrc : patched?.yrc?.lyric || "";
+        const hasOfficialYrc = Boolean(rawExistingYrc && rawExistingYrc.trim());
+        const priority = amllCfg.priority === "amll" ? "amll" : "official";
+        const preferOverAlign = amllCfg.preferOverAlign !== false;
+        const shouldUseAmll =
+          priority === "amll" ||
+          noOfficialLyrics ||
+          isPureMusic ||
+          (!hasOfficialYrc && (preferOverAlign || cfg?.align?.enabled === false));
+
+        if (shouldUseAmll) {
+          const amllParsed = parseAmllTtml(cacheDoc.amll.ttml, {
+            bgVocalMode: amllCfg.bgVocalMode || "ignore",
+          });
+          if (amllParsed.ok && amllParsed.lrc) {
+            patched.lrc = isCloudShape ? amllParsed.lrc : { version: 1, lyric: amllParsed.lrc };
+            if (amllParsed.hasKaraoke && (preferOverAlign || priority === "amll")) {
+              patched.yrc = isCloudShape ? amllParsed.yrc : { version: 1, lyric: amllParsed.yrc };
+            } else {
+              delete patched.yrc;
+            }
+            if (amllParsed.tlyric) {
+              patched.tlyric = isCloudShape
+                ? amllParsed.tlyric
+                : { version: 1, lyric: amllParsed.tlyric };
+              delete patched.ytlrc;
+            } else if (priority === "amll") {
+              delete patched.tlyric;
+              delete patched.ytlrc;
+            }
+            if (amllParsed.romalrc) {
+              patched.romalrc = isCloudShape
+                ? amllParsed.romalrc
+                : { version: 1, lyric: amllParsed.romalrc };
+              delete patched.yromalrc;
+            } else if (priority === "amll") {
+              delete patched.romalrc;
+              delete patched.yromalrc;
+            }
+            delete patched.nolyric;
+            delete patched.uncollected;
+            if (patched.data === -400) delete patched.data;
+            if (patched.code !== 200) patched.code = 200;
+            changed = true;
+            appliedAmll = true;
+          }
+        }
+      }
+
       // 1. 注入 generated 原词（官方无有效歌词时，或用户手动编辑覆盖时）
       // 若 generated 尚未写回时间戳但已有完整 aligned.nla_v3，则即时合成同步 LRC，实现 0ms 回放全量注入
-      const isManualOverride = Boolean(cacheDoc.generated?.manual && cacheDoc.generated?.lrc);
-      if ((noOfficialLyrics || isPureMusic || isManualOverride) && cacheDoc.generated?.lrc) {
+      if (!appliedAmll && (noOfficialLyrics || isPureMusic || isManualOverride) && cacheDoc.generated?.lrc) {
         let genLrc = cacheDoc.generated.lrc;
         const genEntries = parser.parseLrcEntries(genLrc);
         if (
