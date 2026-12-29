@@ -585,4 +585,43 @@ describe("RNPN-Native unified window.RNPN.lyrics streaming & align retry", () =>
       else globalThis.betterncm_native = prevNative;
     }
   });
+
+  it("preserves contributors metadata when dispatching generated or edited lyrics without RNPN.lyrics", () => {
+    delete globalThis.RNPN;
+    const contributors = {
+      original: { name: "Lyricist", userid: 1 },
+      roles: [{ roleName: "作词 / 作曲", artistMetaList: [{ artistName: "Author" }] }],
+    };
+    globalThis.currentLyrics = {
+      songId: "701",
+      hash: "701-orig",
+      lyrics: [],
+      contributors,
+    };
+
+    const emitted = [];
+    globalThis.document.addEventListener("lyrics-updated", (e) => emitted.push(e.detail));
+
+    const sink = createLyricSink({
+      getConfig: () => ({ general: { streamGranularity: "line" } }),
+      getPlayingSongId: () => "701",
+    });
+
+    sink.applyGeneratedLyrics("701", "[00:01.000]Generated line", [], true);
+    assert.equal(emitted.length, 1);
+    assert.deepEqual(emitted[0].contributors, contributors);
+    assert.deepEqual(globalThis.currentLyrics.contributors, contributors);
+
+    sink.applyEditedLyrics("701", [{ time: 1000, duration: 2000, originalLyric: "Edited line" }], false);
+    assert.equal(emitted.length, 2);
+    assert.deepEqual(emitted[1].contributors, contributors);
+    assert.deepEqual(globalThis.currentLyrics.contributors, contributors);
+
+    // Switching to another song must NOT inherit previous song's contributors
+    sink.applyGeneratedLyrics("702", "[00:01.000]Other song", [], true);
+    assert.equal(emitted.length, 3);
+    assert.equal(emitted[2].contributors, undefined);
+
+    sink.dispose();
+  });
 });

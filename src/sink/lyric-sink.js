@@ -536,6 +536,9 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
         unsynced: false,
         amend: !wasUnsynced && !reconciled.structuralChanged,
       });
+      if (!updated.contributors && sameLiveCur && liveCur.contributors) {
+        updated.contributors = liveCur.contributors;
+      }
 
       selfEmittedDetails.add(updated);
       if (typeof window !== "undefined") {
@@ -665,6 +668,9 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
       unsynced: !synced,
       amend: false,
     };
+    if (sameCur && cur.contributors) {
+      updated.contributors = cur.contributors;
+    }
 
     selfEmittedDetails.add(updated);
     if (typeof window !== "undefined") {
@@ -740,6 +746,8 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
       };
     }
 
+    const cur = typeof window !== "undefined" ? window.currentLyrics : null;
+    const sameCur = isSameSongLyrics(cur, sid);
     const updated = {
       songId: sid,
       hash: `${sid}-lfedit-${Date.now()}`,
@@ -747,6 +755,9 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
       unsynced: isUnsynced,
       amend: false,
     };
+    if (sameCur && cur.contributors) {
+      updated.contributors = cur.contributors;
+    }
 
     selfEmittedDetails.add(updated);
     if (typeof window !== "undefined") {
