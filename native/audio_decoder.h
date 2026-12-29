@@ -97,11 +97,67 @@ inline bool EndsWithI(const std::wstring& s, const wchar_t* suffix) {
     return true;
 }
 
+inline uint64_t FileTimeToUint64(const FILETIME& ft) {
+    return (static_cast<uint64_t>(ft.dwHighDateTime) << 32) | static_cast<uint64_t>(ft.dwLowDateTime);
+}
+
+// 当 .idx 已过期（网易云继续写入了 .uc 但尚未刷新 .idx）时，从已知有效偏移 startOffset 向后探测
+// 连续非零音频数据范围，遇到 >= 4 KB 连续 0x00 稀疏预分配空洞即截断，防止解码器跨空洞错位。
+inline uint64_t ProbeUcContiguousNonZeroPrefix(HANDLE hUcFile, uint64_t startOffset, uint64_t fileSize) {
+    if (hUcFile == INVALID_HANDLE_VALUE || startOffset >= fileSize) return (std::min)(startOffset, fileSize);
+
+    constexpr size_t kChunkSize = 65536;
+    constexpr size_t kHoleThreshold = 4096;
+    std::vector<uint8_t> buf(kChunkSize);
+
+    LARGE_INTEGER li;
+    li.QuadPart = static_cast<LONGLONG>(startOffset);
+    if (!SetFilePointerEx(hUcFile, li, nullptr, FILE_BEGIN)) {
+        return startOffset;
+    }
+
+    uint64_t pos = startOffset;
+    size_t zeroRun = 0;
+    uint64_t holeStart = startOffset;
+    uint64_t validEnd = fileSize;
+
+    while (pos < fileSize) {
+        DWORD toRead = static_cast<DWORD>((std::min)(static_cast<uint64_t>(kChunkSize), fileSize - pos));
+        DWORD got = 0;
+        if (!ReadFile(hUcFile, buf.data(), toRead, &got, nullptr) || got == 0) {
+            validEnd = pos;
+            break;
+        }
+        bool hitHole = false;
+        for (DWORD i = 0; i < got; ++i) {
+            if (buf[i] == 0) {
+                if (zeroRun == 0) holeStart = pos + i;
+                ++zeroRun;
+                if (zeroRun >= kHoleThreshold) {
+                    validEnd = holeStart;
+                    hitHole = true;
+                    break;
+                }
+            } else {
+                zeroRun = 0;
+            }
+        }
+        if (hitHole) break;
+        pos += got;
+    }
+
+    LARGE_INTEGER zeroPos = {};
+    SetFilePointerEx(hUcFile, zeroPos, nullptr, FILE_BEGIN);
+    return (std::max)(startOffset, (std::min)(validEnd, fileSize));
+}
+
 // 解析网易云 .uc/.uc! 同名 .idx 文件的 zone 下载区间，返回从字节 0 起算的连续已下载字节数。
 // 网易云流式拖动时会预先将 .uc 稀疏分配至完整体积，中间未下载区段为 0x00（异或 0xA3 后为垃圾字节），
 // 若不截断至连续前缀，FLAC 解码器会跳过空洞重同步，导致解码音频整体缩短并污染永久缓存。
+// 同时兼容网易云 3.x 延迟刷盘 .idx 的行为：若 .uc 修改时间晚于 .idx，向后探测真实非零前缀。
 inline bool ResolveNcmCacheContiguousPrefix(const std::wstring& ucPath, uint64_t fileSize,
-                                            uint64_t& outPrefixBytes, bool& outIsComplete) {
+                                            uint64_t& outPrefixBytes, bool& outIsComplete,
+                                            HANDLE hUcFile = INVALID_HANDLE_VALUE) {
     outPrefixBytes = fileSize;
     outIsComplete = true;
 
@@ -121,6 +177,9 @@ inline bool ResolveNcmCacheContiguousPrefix(const std::wstring& ucPath, uint64_t
     if (hIdx == INVALID_HANDLE_VALUE) {
         return false;
     }
+
+    FILETIME idxWriteFt = {};
+    bool hasIdxTime = (GetFileTime(hIdx, nullptr, nullptr, &idxWriteFt) != 0);
 
     LARGE_INTEGER idxSize = {};
     GetFileSizeEx(hIdx, &idxSize);
@@ -201,9 +260,27 @@ inline bool ResolveNcmCacheContiguousPrefix(const std::wstring& ucPath, uint64_t
 
     uint64_t prefix = mergedEnd + 1;
     if (prefix > fileSize) prefix = fileSize;
-    outPrefixBytes = prefix;
     uint64_t targetSize = (std::max)(fileSize, declaredSize);
-    outIsComplete = (targetSize > 0 && prefix >= targetSize);
+    bool isComplete = (targetSize > 0 && prefix >= targetSize);
+
+    // 若 .uc 在 .idx 落盘后继续被网易云写入（差值 > 1s），探测实际已写入的连续非零数据前缀
+    if (!isComplete && prefix < fileSize && hUcFile != INVALID_HANDLE_VALUE && hasIdxTime) {
+        FILETIME ucWriteFt = {};
+        if (GetFileTime(hUcFile, nullptr, nullptr, &ucWriteFt)) {
+            uint64_t ucT = FileTimeToUint64(ucWriteFt);
+            uint64_t idxT = FileTimeToUint64(idxWriteFt);
+            if (ucT > idxT + 10000000ULL) {
+                uint64_t probed = ProbeUcContiguousNonZeroPrefix(hUcFile, prefix, fileSize);
+                if (probed > prefix) {
+                    prefix = probed;
+                    isComplete = (targetSize > 0 && prefix >= targetSize);
+                }
+            }
+        }
+    }
+
+    outPrefixBytes = prefix;
+    outIsComplete = isComplete;
     return true;
 }
 
@@ -476,7 +553,7 @@ inline bool OpenAudioStreamReader(const std::wstring& path, AudioStreamReader& r
         if (reader.xorA3) {
             uint64_t prefixBytes = reader.fileSize;
             bool isComplete = true;
-            if (ResolveNcmCacheContiguousPrefix(path, reader.fileSize, prefixBytes, isComplete)) {
+            if (ResolveNcmCacheContiguousPrefix(path, reader.fileSize, prefixBytes, isComplete, hFile)) {
                 if (prefixBytes < 65536) {
                     CloseHandle(hFile);
                     reader.hFile = INVALID_HANDLE_VALUE;

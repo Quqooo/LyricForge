@@ -228,16 +228,16 @@ export function findPlayheadLineIndex(lyrics, nowMs) {
 }
 
 // 解析网易云 .uc/.uc! 同名 .idx 的 zone 字段，返回从字节 0 起算的连续已下载字节数
-export function readNcmCacheContiguousSize(ucPath, fileSize) {
+export function readNcmCacheContiguousSize(ucPath, fileSize, ucProps = null) {
   try {
     const idxPath = ucPath.replace(/\.uc!?$/i, ".idx");
-    if (idxPath === ucPath) return { size: fileSize, complete: true, hasIdx: false };
+    if (idxPath === ucPath) return { size: fileSize, complete: true, hasIdx: false, staleIdx: false };
     const raw =
       typeof betterncm_native !== "undefined" ? betterncm_native.fs?.readFileText?.(idxPath) : "";
-    if (!raw) return { size: fileSize, complete: true, hasIdx: false };
+    if (!raw) return { size: fileSize, complete: true, hasIdx: false, staleIdx: false };
     const parsed = JSON.parse(raw);
     const zones = Array.isArray(parsed?.zone) ? parsed.zone : null;
-    if (!zones || zones.length === 0) return { size: 0, complete: false, hasIdx: true };
+    if (!zones || zones.length === 0) return { size: 0, complete: false, hasIdx: true, staleIdx: false };
     const ranges = [];
     for (let i = 0; i < zones.length; i++) {
       const parts = String(zones[i] || "").trim().split(/\s+/);
@@ -246,9 +246,9 @@ export function readNcmCacheContiguousSize(ucPath, fileSize) {
       const e = Number(parts[1]);
       if (Number.isFinite(s) && Number.isFinite(e) && e >= s) ranges.push([s, e]);
     }
-    if (!ranges.length) return { size: 0, complete: false, hasIdx: true };
+    if (!ranges.length) return { size: 0, complete: false, hasIdx: true, staleIdx: false };
     ranges.sort((a, b) => a[0] - b[0]);
-    if (ranges[0][0] !== 0) return { size: 0, complete: false, hasIdx: true };
+    if (ranges[0][0] !== 0) return { size: 0, complete: false, hasIdx: true, staleIdx: false };
     let mergedEnd = ranges[0][1];
     for (let i = 1; i < ranges.length; i++) {
       if (ranges[i][0] <= mergedEnd + 1) {
@@ -260,9 +260,20 @@ export function readNcmCacheContiguousSize(ucPath, fileSize) {
     const prefix = Math.min(fileSize, mergedEnd + 1);
     const declared = Number(parsed?.size) || fileSize;
     const target = Math.max(fileSize, declared);
-    return { size: prefix, complete: target > 0 && prefix >= target, hasIdx: true };
+    const complete = target > 0 && prefix >= target;
+    if (!complete && prefix < fileSize && typeof betterncm_native !== "undefined") {
+      const resolvedUcProps = ucProps || betterncm_native.fs?.getProperties?.(ucPath);
+      const idxProps = betterncm_native.fs?.getProperties?.(idxPath);
+      const ucMtime = Number(resolvedUcProps?.lastModified) || 0;
+      const idxMtime = Number(idxProps?.lastModified) || 0;
+      // 网易云 3.x 继续写入 .uc 时常延迟刷新 .idx；若 .uc 修改时间明显晚于 .idx，交由 Native 按实际非零数据探测
+      if (ucMtime > 0 && idxMtime > 0 && ucMtime > idxMtime + 1000) {
+        return { size: fileSize, complete: false, hasIdx: true, staleIdx: true };
+      }
+    }
+    return { size: prefix, complete, hasIdx: true, staleIdx: false };
   } catch {
-    return { size: fileSize, complete: true, hasIdx: false };
+    return { size: fileSize, complete: true, hasIdx: false, staleIdx: false };
   }
 }
 
@@ -282,9 +293,16 @@ export function findBestCacheAudio(songId, cacheDirOverride = "") {
       if (!name.endsWith(".uc") && !name.endsWith(".uc!")) continue;
       const props = betterncm_native.fs?.getProperties?.(f);
       const fileSize = Number(props?.size) || 0;
-      const info = readNcmCacheContiguousSize(f, fileSize);
+      const info = readNcmCacheContiguousSize(f, fileSize, props);
       if (!best || info.size > best.size) {
-        best = { path: f, size: info.size, fileSize, complete: info.complete, hasIdx: info.hasIdx };
+        best = {
+          path: f,
+          size: info.size,
+          fileSize,
+          complete: info.complete,
+          hasIdx: info.hasIdx,
+          staleIdx: Boolean(info.staleIdx),
+        };
       }
     }
     return best;

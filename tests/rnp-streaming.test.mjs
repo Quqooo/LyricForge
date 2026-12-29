@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { createLyricSink } from "../src/sink/lyric-sink.js";
 import { createGenerator } from "../src/llm/generator.js";
-import { createAlignController } from "../src/align/index.js";
+import { createAlignController, readNcmCacheContiguousSize } from "../src/align/index.js";
 import * as parser from "../src/core/lyric-parser.js";
 
 function installMockRnpnLyrics(getSongId) {
@@ -548,5 +548,41 @@ describe("RNPN-Native unified window.RNPN.lyrics streaming & align retry", () =>
     assert.ok(patchCalls.some((c) => c.edits.some((e) => e.rowId === "1.1" && e.field === "dynamicLyric")));
     assert.ok(Array.isArray(globalThis.currentLyrics.lyrics[1].dynamicLyric));
     sink.dispose();
+  });
+
+  it("detects stale .idx when .uc lastModified is newer and finishes alignment without retry hang", () => {
+    const prevNative = globalThis.betterncm_native;
+    try {
+      globalThis.betterncm_native = {
+        fs: {
+          readFileText: (p) =>
+            p.endsWith(".idx")
+              ? JSON.stringify({ size: "41714711", t: true, zone: ["0 1353577"] })
+              : "",
+          getProperties: (p) =>
+            p.endsWith(".idx")
+              ? { size: 49, lastModified: 13443022603234 }
+              : { size: 41714711, lastModified: 13443022805351 },
+        },
+      };
+
+      const staleInfo = readNcmCacheContiguousSize("D:\\C\\3361587226-999.uc", 41714711);
+      assert.equal(staleInfo.staleIdx, true);
+      assert.equal(staleInfo.size, 41714711);
+      assert.equal(staleInfo.hasIdx, true);
+
+      // When .idx is fresh (same/newer mtime), keep honoring zone prefix
+      globalThis.betterncm_native.fs.getProperties = (p) =>
+        p.endsWith(".idx")
+          ? { size: 49, lastModified: 13443022805351 }
+          : { size: 41714711, lastModified: 13443022805351 };
+      const freshInfo = readNcmCacheContiguousSize("D:\\C\\3361587226-999.uc", 41714711);
+      assert.equal(freshInfo.staleIdx, false);
+      assert.equal(freshInfo.size, 1353578);
+      assert.equal(freshInfo.complete, false);
+    } finally {
+      if (prevNative === undefined) delete globalThis.betterncm_native;
+      else globalThis.betterncm_native = prevNative;
+    }
   });
 });
