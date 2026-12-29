@@ -37,14 +37,20 @@ const BITRATE_OPTIONS = [
 ];
 
 const NVS_MODEL_OPTIONS = [
-  { value: "nvs-m-v1", label: "NVS-M v1（标准档 · ~25.4 MB）" },
-  { value: "nvs-p-v5", label: "NVS-P v5（极致档 · SDR 10.90 dB · ~200.6 MB）" },
+  { value: "nvs-m-v1", label: "NVS-M v1（~25.4 MB）" },
+  { value: "nvs-p-v5", label: "NVS-P v5（~200.6 MB）" },
 ];
 
 const LOCAL_ASR_MODEL_OPTIONS = [
-  { value: "sense_voice", label: "SenseVoice-small INT8（与对齐共享 · ~228 MB）" },
-  { value: "qwen3_asr", label: "Qwen3-ASR-0.6B INT8（多语 LLM-ASR · ~987 MB）" },
+  { value: "sense_voice", label: "SenseVoice-small INT8（~228 MB）" },
+  { value: "qwen3_asr", label: "Qwen3-ASR-0.6B INT8（~987 MB）" },
 ];
+
+const ROUTE_DESCRIPTIONS = {
+  cloud_asr: "调用云端语音转写接口（OpenAI 兼容 / Deepgram / ElevenLabs）生成歌词，自动衔接逐字对齐",
+  local_asr: "全程离线语音检测与本地模型识别生成歌词，自动衔接逐字对齐",
+  cloud_audio: "由支持原生音频输入的大模型直接听歌生成歌词，完成后自动衔接逐字对齐与翻译",
+};
 
 const LOCAL_ASR_LANG_OPTIONS = [
   { value: "auto", label: "auto · 自动识别语种" },
@@ -246,32 +252,33 @@ export function createGenerateTab({
   const segGroup = document.createElement("div");
   segGroup.className = "lf-seg-group";
 
-  const btnRouteCloud = document.createElement("button");
-  btnRouteCloud.type = "button";
-  btnRouteCloud.className = "lf-seg-btn" + (initRoute === "cloud_audio" ? " active" : "");
-  btnRouteCloud.textContent = "原生音频LLM";
+  const btnRouteCloudAsr = document.createElement("button");
+  btnRouteCloudAsr.type = "button";
+  btnRouteCloudAsr.className = "lf-seg-btn" + (initRoute === "cloud_asr" ? " active" : "");
+  btnRouteCloudAsr.textContent = "云端 ASR";
 
   const btnRouteLocal = document.createElement("button");
   btnRouteLocal.type = "button";
   btnRouteLocal.className = "lf-seg-btn" + (initRoute === "local_asr" ? " active" : "");
-  btnRouteLocal.textContent = "本地ASR";
+  btnRouteLocal.textContent = "本地 ASR";
 
-  const btnRouteCloudAsr = document.createElement("button");
-  btnRouteCloudAsr.type = "button";
-  btnRouteCloudAsr.className = "lf-seg-btn" + (initRoute === "cloud_asr" ? " active" : "");
-  btnRouteCloudAsr.textContent = "云端ASR";
+  const btnRouteCloud = document.createElement("button");
+  btnRouteCloud.type = "button";
+  btnRouteCloud.className = "lf-seg-btn" + (initRoute === "cloud_audio" ? " active" : "");
+  btnRouteCloud.textContent = "原生音频 LLM";
 
-  segGroup.appendChild(btnRouteCloud);
-  segGroup.appendChild(btnRouteLocal);
   segGroup.appendChild(btnRouteCloudAsr);
+  segGroup.appendChild(btnRouteLocal);
+  segGroup.appendChild(btnRouteCloud);
 
   function applyRouteVisibility(route) {
     const isCloudAudio = route === "cloud_audio";
     const isLocal = route === "local_asr";
     const isCloudAsr = route === "cloud_asr";
-    btnRouteCloud.classList.toggle("active", isCloudAudio);
-    btnRouteLocal.classList.toggle("active", isLocal);
     btnRouteCloudAsr.classList.toggle("active", isCloudAsr);
+    btnRouteLocal.classList.toggle("active", isLocal);
+    btnRouteCloud.classList.toggle("active", isCloudAudio);
+    rowRoute.setDesc(ROUTE_DESCRIPTIONS[route] || ROUTE_DESCRIPTIONS.cloud_asr);
     cardCloud.el.classList.toggle("is-hidden", !isCloudAudio);
     cardPrompt.el.classList.toggle("is-hidden", !isCloudAudio);
     cardLocalAsr.el.classList.toggle("is-hidden", !isLocal);
@@ -279,22 +286,22 @@ export function createGenerateTab({
     cardAsrPolish.el.classList.toggle("is-hidden", isCloudAudio);
   }
 
-  btnRouteCloud.addEventListener("click", () => {
-    savePatch({ route: "cloud_audio" });
-    applyRouteVisibility("cloud_audio");
+  btnRouteCloudAsr.addEventListener("click", () => {
+    savePatch({ route: "cloud_asr" });
+    applyRouteVisibility("cloud_asr");
   });
   btnRouteLocal.addEventListener("click", () => {
     savePatch({ route: "local_asr" });
     applyRouteVisibility("local_asr");
   });
-  btnRouteCloudAsr.addEventListener("click", () => {
-    savePatch({ route: "cloud_asr" });
-    applyRouteVisibility("cloud_asr");
+  btnRouteCloud.addEventListener("click", () => {
+    savePatch({ route: "cloud_audio" });
+    applyRouteVisibility("cloud_audio");
   });
 
   const rowRoute = createRow(
     "歌词生成路线",
-    "原生音频LLM 由大模型直听生成；本地ASR 离线识别；云端ASR 调用语音转写接口（ASR 路线自动衔接逐字对齐）",
+    ROUTE_DESCRIPTIONS[initRoute] || ROUTE_DESCRIPTIONS.cloud_asr,
     segGroup
   );
 
@@ -346,8 +353,8 @@ export function createGenerateTab({
   cardStrategy.el.appendChild(rowNvsModel.el);
   el.appendChild(cardStrategy.el);
 
-  // ── 卡片 2A：原生音频LLM 接口与音频压缩 ────────────────────────────────────
-  const cardCloud = createCard("原生音频LLM 接口与音频压缩");
+  // ── 卡片 2A：原生音频 LLM 接口与音频压缩 ───────────────────────────────────
+  const cardCloud = createCard("原生音频 LLM 接口与音频压缩");
 
   const bitrateSelect = createGlassSelect(
     BITRATE_OPTIONS,
@@ -401,8 +408,8 @@ export function createGenerateTab({
   cardPrompt.el.appendChild(rowPrompt.el);
   el.appendChild(cardPrompt.el);
 
-  // ── 卡片 2B：本地ASR 参数 ──────────────────────────────────────────────────
-  const cardLocalAsr = createCard("本地ASR 与语音检测");
+  // ── 卡片 2B：本地 ASR 参数 ─────────────────────────────────────────────────
+  const cardLocalAsr = createCard("本地 ASR 与语音检测");
 
   const localAsrModelSelect = createGlassSelect(
     LOCAL_ASR_MODEL_OPTIONS,
@@ -467,8 +474,8 @@ export function createGenerateTab({
   cardLocalAsr.el.appendChild(localAsrNote);
   el.appendChild(cardLocalAsr.el);
 
-  // ── 卡片 2C：云端ASR 接口与音频压缩 ────────────────────────────────────────
-  const cardCloudAsr = createCard("云端ASR 接口与音频压缩");
+  // ── 卡片 2C：云端 ASR 接口与音频压缩 ───────────────────────────────────────
+  const cardCloudAsr = createCard("云端 ASR 接口与音频压缩");
 
   function saveCloudAsrPatch(patch) {
     const cur = (typeof getConfig === "function" ? getConfig() : null) || {};
