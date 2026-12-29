@@ -118,6 +118,7 @@ function createStateStore({ events }) {
       title: meta.title || "",
       artist: meta.artist || "",
       hasLyrics,
+      hasSongCache: Boolean(doc),
       canEditLyrics: hasLyrics || cacheState.generated,
       isLocalAudio: Boolean(localAudio.isLocalAudio),
       localAudioPath: localAudio.audioPath || "",
@@ -884,6 +885,29 @@ if (typeof plugin !== "undefined" && typeof plugin.onLoad === "function") {
       cancel() {
         cancelAllActiveWork(nativeBridge.getPlayingSongId());
         return { ok: true };
+      },
+      clearCurrentSongCache() {
+        if (!isPluginEnabled()) return { ok: false, error: "插件已停用" };
+        const sid = nativeBridge.getPlayingSongId();
+        if (!sid || sid === "0") {
+          const msg = "未检测到正在播放的歌曲";
+          stateStore.setError(msg);
+          return { ok: false, error: msg };
+        }
+        translator?.cancelSong?.(sid);
+        generator?.cancelSong?.(sid);
+        align?.stopAll?.();
+        sink?.clearCharBuffer?.();
+
+        const removed = cache.clearCache({ branch: "all", songId: sid }) || 0;
+        stateStore.setError("", sid);
+        stateStore.setHint(
+          removed > 0
+            ? "已清除当前歌曲缓存及手动编辑版本，重新切歌后恢复原始歌词"
+            : "当前歌曲暂无可清除的缓存或手动编辑记录",
+          sid
+        );
+        return { ok: true, songId: sid, removed };
       },
       writeLyricsToFile() {
         if (!isPluginEnabled()) return { ok: false, error: "插件已停用" };

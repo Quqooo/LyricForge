@@ -172,6 +172,9 @@ export function createTopbar({ publicApi = null, getPublicApi = null, getConfig 
     () => invokeAction((api) => api?.actions?.cancel?.()),
     { variant: "danger" }
   );
+  const btnClearCache = createButton("清除缓存", () =>
+    invokeAction((api) => api?.actions?.clearCurrentSongCache?.())
+  );
 
   const rightActionsEl = document.createElement("div");
   rightActionsEl.className = "lf-topbar-actions-right";
@@ -209,6 +212,7 @@ export function createTopbar({ publicApi = null, getPublicApi = null, getConfig 
   actionsEl.appendChild(btnRomanize);
   actionsEl.appendChild(btnRealign);
   actionsEl.appendChild(btnCancel);
+  actionsEl.appendChild(btnClearCache);
   actionsEl.appendChild(rightActionsEl);
 
   el.appendChild(head);
@@ -245,8 +249,10 @@ export function createTopbar({ publicApi = null, getPublicApi = null, getConfig 
       btnRomanize.disabled = true;
       btnRealign.disabled = true;
       btnCancel.disabled = true;
+      btnClearCache.disabled = true;
       btnWriteLyrics.disabled = true;
       btnEditLyrics.disabled = true;
+      btnClearCache.title = "清除当前歌曲的歌词缓存与手动编辑版本";
       btnWriteLyrics.title = "播放本地音源歌曲后可将逐句歌词写入音频文件元数据";
       btnEditLyrics.title = "播放歌曲且存在官方或缓存歌词时可手动编辑";
       if (disabledByMaster) {
@@ -284,6 +290,13 @@ export function createTopbar({ publicApi = null, getPublicApi = null, getConfig 
 
     const anyRunning = activeLabels.length > 0;
     const hasActions = Boolean(api && api.actions);
+    const hasSongCache = Boolean(
+      st.hasSongCache ||
+        cacheInfo.generated ||
+        cacheInfo.aligned ||
+        cacheInfo.translated ||
+        cacheInfo.romanized
+    );
     const canEdit = Boolean(st.canEditLyrics || st.hasLyrics || cacheInfo.generated);
     const canWrite = Boolean(st.isLocalAudio && canEdit);
 
@@ -292,8 +305,13 @@ export function createTopbar({ publicApi = null, getPublicApi = null, getConfig 
     btnRomanize.disabled = disabledByMaster || !hasActions || !st.hasLyrics;
     btnRealign.disabled = disabledByMaster || !hasActions || !st.hasLyrics;
     btnCancel.disabled = !hasActions || !anyRunning;
+    btnClearCache.disabled = disabledByMaster || !hasActions || !hasSongCache;
     btnWriteLyrics.disabled = disabledByMaster || !hasActions || !canWrite;
     btnEditLyrics.disabled = disabledByMaster || !hasActions || !canEdit;
+
+    btnClearCache.title = hasSongCache
+      ? "清除当前歌曲的歌词缓存与手动编辑版本"
+      : "当前歌曲暂无本地缓存或手动编辑记录";
 
     if (!st.isLocalAudio) {
       btnWriteLyrics.title = st.isEncryptedNcm

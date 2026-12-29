@@ -22,6 +22,9 @@ export function installPublicApi({ getState, actions, subscribe } = {}) {
       cancel() {
         return actions?.cancel?.();
       },
+      clearCurrentSongCache() {
+        return actions?.clearCurrentSongCache?.();
+      },
       writeLyricsToFile() {
         return actions?.writeLyricsToFile?.();
       },

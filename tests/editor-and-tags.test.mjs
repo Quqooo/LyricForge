@@ -437,6 +437,7 @@ describe("topbar right-aligned buttons & lyric editor modal", () => {
     };
     let savedCall = null;
     let writeCount = 0;
+    let clearCacheCount = 0;
     const listeners = new Set();
 
     const api = {
@@ -446,6 +447,15 @@ describe("topbar right-aligned buttons & lyric editor modal", () => {
         return () => listeners.delete(fn);
       },
       actions: {
+        clearCurrentSongCache: () => {
+          clearCacheCount++;
+          currentState = Object.assign({}, currentState, {
+            hasSongCache: false,
+            cache: { generated: false, aligned: false, translated: false, romanized: false },
+          });
+          for (const fn of listeners) fn(currentState);
+          return { ok: true, removed: 1 };
+        },
         writeLyricsToFile: () => {
           writeCount++;
           return { ok: true, format: "flac" };
@@ -465,6 +475,26 @@ describe("topbar right-aligned buttons & lyric editor modal", () => {
     };
 
     const topbar = createTopbar({ publicApi: api });
+    const actionsRow = topbar.el.querySelector(".lf-topbar-actions");
+    const directLeftBtns = actionsRow.children.filter((el) => el.tagName === "BUTTON");
+    assert.deepEqual(
+      directLeftBtns.map((b) => b.textContent),
+      ["生成歌词", "翻译", "音译", "重新对齐", "取消任务", "清除缓存"]
+    );
+    const btnClearCache = directLeftBtns[5];
+    assert.equal(btnClearCache.disabled, true, "清除缓存 should be disabled when song has no cache");
+
+    // Simulate cached/manual edit present -> 清除缓存 becomes enabled and clears on click
+    currentState = Object.assign({}, currentState, {
+      hasSongCache: true,
+      cache: { generated: true, aligned: false, translated: false, romanized: false },
+    });
+    for (const fn of listeners) fn(currentState);
+    assert.equal(btnClearCache.disabled, false, "清除缓存 should be enabled when song has cache");
+    btnClearCache.click();
+    assert.equal(clearCacheCount, 1);
+    assert.equal(btnClearCache.disabled, true, "清除缓存 should disable after cache is cleared");
+
     const rightGroup = topbar.el.querySelector(".lf-topbar-actions-right");
     assert.ok(rightGroup, "right-aligned button container should exist");
     const rightBtns = rightGroup.querySelectorAll("button");
