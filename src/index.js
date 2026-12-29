@@ -60,6 +60,20 @@ export function formatSyncedLrcFromLyrics(lyrics) {
   return out.join("\n");
 }
 
+export function getAmllPublicState(cfg = getConfig()) {
+  const pluginEnabled = isPluginEnabled(cfg);
+  const amllCfg = cfg?.amll || {};
+  const configured = Boolean(amllCfg.enabled);
+  return {
+    enabled: Boolean(pluginEnabled && configured),
+    configured,
+    pluginEnabled,
+    preferOverAlign: amllCfg.preferOverAlign !== false,
+    priority: amllCfg.priority === "amll" ? "amll" : "official",
+    bgVocalMode: String(amllCfg.bgVocalMode || "ignore"),
+  };
+}
+
 function createStateStore({ events }) {
   const listeners = new Set();
   const state = {
@@ -118,8 +132,11 @@ function createStateStore({ events }) {
       ? nativeBridge.resolveLocalAudioFile(songId)
       : { isLocalAudio: false, audioPath: "", isEncryptedNcm: false };
 
+    const amllState = getAmllPublicState();
+
     return {
-      enabled: isPluginEnabled(),
+      enabled: amllState.pluginEnabled,
+      amll: amllState,
       songId,
       title: meta.title || "",
       artist: meta.artist || "",
@@ -1368,6 +1385,7 @@ if (typeof plugin !== "undefined" && typeof plugin.onLoad === "function") {
 
     publicApi = installPublicApi({
       getState: stateStore.getState,
+      getAmllState: () => getAmllPublicState(),
       actions,
       subscribe: stateStore.subscribe,
     });

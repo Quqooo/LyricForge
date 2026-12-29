@@ -1,10 +1,34 @@
 // window.LyricForge 对外标准契约（供 UI 快捷栏及未来 RNPN-Native 工具栏接入）
 
-export function installPublicApi({ getState, actions, subscribe } = {}) {
+export function installPublicApi({ getState, getAmllState, actions, subscribe } = {}) {
+  const resolveAmllState = () => {
+    if (typeof getAmllState === "function") {
+      return getAmllState();
+    }
+    const st = typeof getState === "function" ? getState() : null;
+    if (st && st.amll && typeof st.amll === "object") {
+      return Object.assign({}, st.amll);
+    }
+    return {
+      enabled: false,
+      configured: false,
+      pluginEnabled: Boolean(st?.enabled),
+      preferOverAlign: true,
+      priority: "official",
+      bgVocalMode: "ignore",
+    };
+  };
+
   const api = {
     version: "0.1.0",
     getCurrentState() {
       return typeof getState === "function" ? getState() : null;
+    },
+    isAmllEnabled() {
+      return Boolean(resolveAmllState()?.enabled);
+    },
+    getAmllState() {
+      return resolveAmllState();
     },
     actions: {
       generate(opts = { force: true }) {

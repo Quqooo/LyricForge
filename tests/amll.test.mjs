@@ -18,6 +18,8 @@ import {
   uninstallFetchInterceptor,
   clearSongMetaFlagsForTest,
 } from "../src/sink/fetch-interceptor.js";
+import { installPublicApi } from "../src/sink/public-api.js";
+import { getAmllPublicState } from "../src/index.js";
 
 const SAMPLE_TTML = `<?xml version="1.0" encoding="utf-8"?>
 <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
@@ -256,5 +258,53 @@ describe("AMLL defaults & fetch-interceptor priority matrix", () => {
     });
     const r4 = await (await globalThis.window.fetch("https://music.163.com/api/song/lyric/v1?id=888")).json();
     assert.equal(r4.lrc.lyric, "[00:01.000]User Manual Lyric");
+  });
+
+  it("exposes window.LyricForge.isAmllEnabled() and getAmllState() for RNPN-Native", () => {
+    let cfg = {
+      general: { enabled: true },
+      amll: {
+        enabled: false,
+        preferOverAlign: true,
+        priority: "official",
+        bgVocalMode: "ignore",
+      },
+    };
+    globalThis.window = {};
+    const api = installPublicApi({
+      getState: () => ({ enabled: cfg.general.enabled, amll: getAmllPublicState(cfg) }),
+      getAmllState: () => getAmllPublicState(cfg),
+    });
+
+    assert.equal(globalThis.window.LyricForge, api);
+    assert.equal(api.isAmllEnabled(), false);
+    assert.deepEqual(api.getAmllState(), {
+      enabled: false,
+      configured: false,
+      pluginEnabled: true,
+      preferOverAlign: true,
+      priority: "official",
+      bgVocalMode: "ignore",
+    });
+
+    cfg.amll.enabled = true;
+    cfg.amll.priority = "amll";
+    cfg.amll.bgVocalMode = "inline";
+    assert.equal(api.isAmllEnabled(), true);
+    assert.deepEqual(api.getAmllState(), {
+      enabled: true,
+      configured: true,
+      pluginEnabled: true,
+      preferOverAlign: true,
+      priority: "amll",
+      bgVocalMode: "inline",
+    });
+    assert.equal(api.getCurrentState().amll.enabled, true);
+
+    // Master switch off disables effective AMLL status while preserving configured=true
+    cfg.general.enabled = false;
+    assert.equal(api.isAmllEnabled(), false);
+    assert.equal(api.getAmllState().configured, true);
+    assert.equal(api.getAmllState().pluginEnabled, false);
   });
 });
