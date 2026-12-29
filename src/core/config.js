@@ -19,8 +19,8 @@ export const DEFAULT_CONFIG = {
   },
   generate: {
     auto: false,                  // 无歌词且非纯音乐时自动生成（默认关闭）
-    route: "cloud_audio",         // "cloud_audio" | "local_asr"
-    useVocalSep: false,           // 同时作用于 cloud_audio 与 local_asr 的可选 NVS 去伴奏前处理
+    route: "cloud_audio",         // "cloud_audio" | "local_asr" | "cloud_asr"
+    useVocalSep: false,           // 作用于原生音频LLM / 本地ASR / 云端ASR 的可选 NVS 去伴奏前处理
     nvsModel: "nvs-m-v1",         // "nvs-m-v1" | "nvs-p-v5"（兼容别名 "nvs-p-v1"）
     nvsMirror: "github",          // "github" | "ghproxy"
     localAsrModel: "sense_voice", // "sense_voice" | "qwen3_asr"
@@ -28,7 +28,7 @@ export const DEFAULT_CONFIG = {
     qwenAsrMirror: "hf_mirror",   // "hf_mirror" | "huggingface"
     vadMirror: "ghproxy",         // "github" | "ghproxy"
     vadThreshold: 0.45,           // [0.10, 0.90] Silero VAD 语音判定阈值
-    localAsrPolish: false,        // 本地 ASR 识别后是否使用文本 LLM 轻量润色分行与纠错（复用翻译端点）
+    localAsrPolish: false,        // 本地/云端 ASR 识别后是否使用文本 LLM 轻量润色分行与纠错（复用翻译端点）
     polishPrompt: "",             // 空字符串时回退 DEFAULT_PROMPTS.polish
     audioSampleRate: 16000,
     audioBitrateKbps: 40,         // 32 | 40 | 48
@@ -38,6 +38,14 @@ export const DEFAULT_CONFIG = {
       apiKey: "",
       model: "gemini-2.5-flash",
       thinkingLevel: "off",       // "off" | "low" | "medium" | "high" | "auto"
+    },
+    cloudAsr: {
+      protocol: "openai-audio",   // "openai-audio" | "deepgram" | "elevenlabs"
+      baseUrl: "https://api.openai.com/v1",
+      apiKey: "",
+      model: "whisper-1",
+      language: "auto",           // "auto" 或 ISO 语言码（如 zh / en / ja / ko）
+      prompt: "",                 // 仅 openai-audio 可选上下文提示词
     },
     prompt: "",                   // 空字符串时由 prompts.js 提供默认可编辑模板
   },
@@ -167,9 +175,23 @@ function normalizeConfig(cfg) {
     merged.generate.endpoint.protocol = DEFAULT_CONFIG.generate.endpoint.protocol;
   }
   merged.generate.endpoint.thinkingLevel = normThinking(merged.generate.endpoint.thinkingLevel);
-  if (!["cloud_audio", "local_asr"].includes(merged.generate.route)) {
+  if (!["cloud_audio", "local_asr", "cloud_asr"].includes(merged.generate.route)) {
     merged.generate.route = "cloud_audio";
   }
+  const validCloudAsrProtocols = ["openai-audio", "deepgram", "elevenlabs"];
+  merged.generate.cloudAsr = isPlainObject(merged.generate.cloudAsr)
+    ? merged.generate.cloudAsr
+    : deepClone(DEFAULT_CONFIG.generate.cloudAsr);
+  if (!validCloudAsrProtocols.includes(merged.generate.cloudAsr.protocol)) {
+    merged.generate.cloudAsr.protocol = "openai-audio";
+  }
+  merged.generate.cloudAsr.baseUrl = String(merged.generate.cloudAsr.baseUrl || "").trim();
+  merged.generate.cloudAsr.apiKey = String(merged.generate.cloudAsr.apiKey || "").trim();
+  merged.generate.cloudAsr.model = String(merged.generate.cloudAsr.model || "").trim();
+  merged.generate.cloudAsr.language = String(merged.generate.cloudAsr.language || "auto").trim() || "auto";
+  merged.generate.cloudAsr.prompt = typeof merged.generate.cloudAsr.prompt === "string"
+    ? merged.generate.cloudAsr.prompt
+    : "";
   const rawNvsModel = String(merged.generate.nvsModel || "").trim().toLowerCase();
   if (
     rawNvsModel === "nvs-p-v5" ||

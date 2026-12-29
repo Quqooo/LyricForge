@@ -640,16 +640,22 @@ describe("M3: ui/settings-panel 4-tab UI", () => {
     vocalInput.dispatchEvent(new Event("change"));
     assert.equal(h.getCfg().generate.useVocalSep, true);
 
-    // Route switching: cloud_audio -> local_asr
-    const btnLocal = h.panel.querySelectorAll(".lf-seg-btn").find((b) => b.textContent.includes("本地轻量离线 ASR"));
+    // Route switching: cloud_audio -> local_asr -> cloud_asr -> local_asr
+    const btnLocal = h.panel.querySelectorAll(".lf-seg-btn").find((b) => b.textContent.trim() === "本地ASR");
+    const btnCloudAsr = h.panel.querySelectorAll(".lf-seg-btn").find((b) => b.textContent.trim() === "云端ASR");
+    assert.ok(btnLocal && btnCloudAsr);
+    btnCloudAsr.click();
+    assert.equal(h.getCfg().generate.route, "cloud_asr");
     btnLocal.click();
     assert.equal(h.getCfg().generate.route, "local_asr");
 
     const cards = h.panel.querySelectorAll(".lf-card");
     const cloudCard = cards.find((c) => c.querySelector(".lf-card-title")?.textContent.includes("云端原生音频端点"));
-    const localCard = cards.find((c) => c.querySelector(".lf-card-title")?.textContent.includes("本地轻量离线 ASR"));
+    const localCard = cards.find((c) => c.querySelector(".lf-card-title")?.textContent.includes("本地ASR 与 Silero VAD"));
+    const cloudAsrCard = cards.find((c) => c.querySelector(".lf-card-title")?.textContent.includes("云端ASR 接口"));
     assert.equal(cloudCard.classList.contains("is-hidden"), true);
     assert.equal(localCard.classList.contains("is-hidden"), false);
+    assert.equal(cloudAsrCard.classList.contains("is-hidden"), true);
 
     // NVS switch remains enabled on local_asr route
     assert.equal(vocalInput.disabled, false);
@@ -722,7 +728,7 @@ describe("M3: ui/settings-panel 4-tab UI", () => {
     assert.ok(h.nativeCalls.some((c) => c.id === "lyricforge.unload"));
 
     // Switch back to cloud_audio
-    const btnCloud = h.panel.querySelectorAll(".lf-seg-btn").find((b) => b.textContent.includes("云端原生音频 LLM"));
+    const btnCloud = h.panel.querySelectorAll(".lf-seg-btn").find((b) => b.textContent.trim() === "原生音频LLM");
     btnCloud.click();
     assert.equal(h.getCfg().generate.route, "cloud_audio");
     assert.equal(cloudCard.classList.contains("is-hidden"), false);

@@ -1,4 +1,4 @@
-// 无模型白名单限制的原生音频 / 本地离线 ASR 歌词生成器
+// 无模型白名单限制的原生音频 LLM / 本地离线 ASR / 云端 ASR 歌词生成器
 
 import { streamLlmRequest } from "./client.js";
 import {
@@ -7,6 +7,7 @@ import {
   buildSystemPrompt,
 } from "./prompts.js";
 import { isEndpointReady } from "./translator.js";
+import { isCloudAsrEndpointReady, transcribeCloudAsr } from "./cloud-asr.js";
 import { transcribeLocalLyrics, normalizeNvsModel } from "../local_asr/index.js";
 
 const LRC_TIMESTAMP_RE = /^\s*\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]/;
@@ -288,15 +289,134 @@ export function createGenerator({
     }
   }
 
+  async function polishAsrLinesIfEnabled({
+    cfg,
+    gCfg,
+    resolvedSongId,
+    rawPlainLines,
+    streamGranularity,
+    signal,
+  }) {
+    if (!gCfg.localAsrPolish) {
+      return { finalLines: rawPlainLines, polished: false, polishNote: "" };
+    }
+    const polishEp = resolvePolishEndpoint(cfg);
+    if (!polishEp) {
+      return {
+        finalLines: rawPlainLines,
+        polished: false,
+        polishNote: "（未配置可用文本 LLM，已使用规则分句）",
+      };
+    }
+
+    notifyState(stateStore, {
+      songId: resolvedSongId,
+      generateState: "polishing",
+      hint: "正在使用文本 LLM 润色分行与纠错...",
+    });
+    try {
+      const songMeta =
+        nativeBridge && typeof nativeBridge.getPlayingSongMeta === "function"
+          ? nativeBridge.getPlayingSongMeta() || {}
+          : {};
+      const polishTransport =
+        transport && typeof (transport.httpStart || transport.startHttp) === "function"
+          ? transport
+          : undefined;
+
+      let collectedPolish = "";
+      let lastPushedPolishCompleted = 0;
+      let lastPushedPolishTail = "";
+      const polishRes = await streamLlmRequest({
+        endpoint: polishEp,
+        systemPrompt: buildSystemPrompt("polish", gCfg.polishPrompt),
+        userPrompt: buildPolishUserPrompt(rawPlainLines, songMeta),
+        withAudio: false,
+        proxy: cfg.proxy,
+        signal,
+        nativeBridge,
+        transport: polishTransport,
+        onTextDelta: (chunk) => {
+          collectedPolish += chunk;
+          if (!sink || typeof sink.streamGeneratedLyrics !== "function") return;
+          const snap = extractStreamingPolishSnapshot(collectedPolish);
+          const compLen = snap.completedLines.length;
+          const hasNewCompleted = compLen > lastPushedPolishCompleted;
+          const hasNewTail =
+            streamGranularity === "char" &&
+            Boolean(snap.partialLine) &&
+            snap.partialLine !== lastPushedPolishTail;
+
+          if (hasNewCompleted) {
+            lastPushedPolishCompleted = compLen;
+            lastPushedPolishTail = "";
+            const merged =
+              compLen < rawPlainLines.length
+                ? snap.completedLines.concat(rawPlainLines.slice(compLen))
+                : snap.completedLines;
+            sink.streamGeneratedLyrics(resolvedSongId, "", merged, false, {
+              isPartialTail: false,
+              granularity: streamGranularity,
+            });
+          }
+          if (hasNewTail) {
+            lastPushedPolishTail = snap.partialLine;
+            const activeLines = snap.completedLines.concat([snap.partialLine]);
+            const merged =
+              activeLines.length < rawPlainLines.length
+                ? activeLines.concat(rawPlainLines.slice(activeLines.length))
+                : activeLines;
+            sink.streamGeneratedLyrics(resolvedSongId, "", merged, false, {
+              isPartialTail: true,
+              granularity: streamGranularity,
+            });
+          }
+        },
+      });
+
+      const candidateLines = parsePolishedLyricsOutput(
+        collectedPolish || (polishRes && polishRes.text) || ""
+      );
+      const origChars = Math.max(1, countNonSpaceChars(rawPlainLines));
+      const nextChars = countNonSpaceChars(candidateLines);
+      const ratio = nextChars / origChars;
+
+      if (candidateLines.length > 0 && ratio >= 0.35 && ratio <= 2.2) {
+        return { finalLines: candidateLines, polished: true, polishNote: "" };
+      }
+      return {
+        finalLines: rawPlainLines,
+        polished: false,
+        polishNote: "（LLM 润色结果异常，已回退规则分句）",
+      };
+    } catch (polishErr) {
+      if (polishErr && polishErr.isCancelled) {
+        throw polishErr;
+      }
+      console.warn("[LyricForge] ASR 文本 LLM 润色失败，已回退规则分句:", polishErr);
+      return {
+        finalLines: rawPlainLines,
+        polished: false,
+        polishNote: "（LLM 润色失败，已回退规则分句）",
+      };
+    }
+  }
+
   /**
-   * 为指定歌曲执行歌词生成（自动按 generate.route 路由至 cloud_audio 或 local_asr）
+   * 为指定歌曲执行歌词生成（自动按 generate.route 路由至 cloud_audio / local_asr / cloud_asr）
    * @param {object} params
    */
   async function generateTrack({ songId, force = false } = {}) {
     const cfg = typeof getConfig === "function" ? getConfig() : {};
     const gCfg = cfg.generate || {};
-    const route = gCfg.route === "local_asr" ? "local_asr" : "cloud_audio";
+    const route =
+      gCfg.route === "local_asr"
+        ? "local_asr"
+        : gCfg.route === "cloud_asr"
+          ? "cloud_asr"
+          : "cloud_audio";
     const endpoint = gCfg.endpoint || {};
+    const cloudAsrEndpoint = gCfg.cloudAsr || {};
 
     const resolvedSongId = String(
       songId || (nativeBridge && typeof nativeBridge.getPlayingSongId === "function" ? nativeBridge.getPlayingSongId() : "") || ""
@@ -307,7 +427,19 @@ export function createGenerator({
     }
 
     if (route === "cloud_audio" && !isEndpointReady(endpoint)) {
-      const msg = "生成模型端点未配置完整（需要 Base URL、模型名及 API Key）";
+      const msg = "原生音频 LLM 端点未配置完整（需要 Base URL、模型名及 API Key）";
+      if (force) {
+        notifyState(stateStore, {
+          songId: resolvedSongId,
+          generateState: "error",
+          error: msg,
+        });
+      }
+      return { ok: false, skipped: !force, reason: "endpoint_not_ready", error: force ? msg : "" };
+    }
+
+    if (route === "cloud_asr" && !isCloudAsrEndpointReady(cloudAsrEndpoint)) {
+      const msg = "云端 ASR 端点未配置完整（需要 Base URL、模型名及 API Key）";
       if (force) {
         notifyState(stateStore, {
           songId: resolvedSongId,
@@ -326,7 +458,12 @@ export function createGenerator({
     notifyState(stateStore, {
       songId: resolvedSongId,
       generateState: "running",
-      hint: route === "local_asr" ? "正在准备本地音频与离线识别模型..." : "正在准备音频并请求生成歌词...",
+      hint:
+        route === "local_asr"
+          ? "正在准备本地音频与离线识别模型..."
+          : route === "cloud_asr"
+            ? "正在准备音频并请求云端 ASR 转写..."
+            : "正在准备音频并请求生成歌词...",
       error: "",
     });
 
@@ -443,102 +580,14 @@ export function createGenerator({
           throw err;
         }
 
-        let finalLines = rawPlainLines;
-        let polished = false;
-        let polishNote = "";
-
-        if (gCfg.localAsrPolish) {
-          const polishEp = resolvePolishEndpoint(cfg);
-          if (!polishEp) {
-            polishNote = "（未配置可用文本 LLM，已使用本地规则分句）";
-          } else {
-            notifyState(stateStore, {
-              songId: resolvedSongId,
-              generateState: "polishing",
-              hint: "正在使用文本 LLM 润色分行与纠错...",
-            });
-            try {
-              const songMeta =
-                nativeBridge && typeof nativeBridge.getPlayingSongMeta === "function"
-                  ? nativeBridge.getPlayingSongMeta() || {}
-                  : {};
-              const polishTransport =
-                transport && typeof (transport.httpStart || transport.startHttp) === "function"
-                  ? transport
-                  : undefined;
-
-              let collectedPolish = "";
-              let lastPushedPolishCompleted = 0;
-              let lastPushedPolishTail = "";
-              const polishRes = await streamLlmRequest({
-                endpoint: polishEp,
-                systemPrompt: buildSystemPrompt("polish", gCfg.polishPrompt),
-                userPrompt: buildPolishUserPrompt(rawPlainLines, songMeta),
-                withAudio: false,
-                proxy: cfg.proxy,
-                signal: controller.signal,
-                nativeBridge,
-                transport: polishTransport,
-                onTextDelta: (chunk) => {
-                  collectedPolish += chunk;
-                  if (!sink || typeof sink.streamGeneratedLyrics !== "function") return;
-                  const snap = extractStreamingPolishSnapshot(collectedPolish);
-                  const compLen = snap.completedLines.length;
-                  const hasNewCompleted = compLen > lastPushedPolishCompleted;
-                  const hasNewTail =
-                    streamGranularity === "char" &&
-                    Boolean(snap.partialLine) &&
-                    snap.partialLine !== lastPushedPolishTail;
-
-                  if (hasNewCompleted) {
-                    lastPushedPolishCompleted = compLen;
-                    lastPushedPolishTail = "";
-                    const merged =
-                      compLen < rawPlainLines.length
-                        ? snap.completedLines.concat(rawPlainLines.slice(compLen))
-                        : snap.completedLines;
-                    sink.streamGeneratedLyrics(resolvedSongId, "", merged, false, {
-                      isPartialTail: false,
-                      granularity: streamGranularity,
-                    });
-                  }
-                  if (hasNewTail) {
-                    lastPushedPolishTail = snap.partialLine;
-                    const activeLines = snap.completedLines.concat([snap.partialLine]);
-                    const merged =
-                      activeLines.length < rawPlainLines.length
-                        ? activeLines.concat(rawPlainLines.slice(activeLines.length))
-                        : activeLines;
-                    sink.streamGeneratedLyrics(resolvedSongId, "", merged, false, {
-                      isPartialTail: true,
-                      granularity: streamGranularity,
-                    });
-                  }
-                },
-              });
-
-              const candidateLines = parsePolishedLyricsOutput(
-                collectedPolish || (polishRes && polishRes.text) || ""
-              );
-              const origChars = Math.max(1, countNonSpaceChars(rawPlainLines));
-              const nextChars = countNonSpaceChars(candidateLines);
-              const ratio = nextChars / origChars;
-
-              if (candidateLines.length > 0 && ratio >= 0.35 && ratio <= 2.2) {
-                finalLines = candidateLines;
-                polished = true;
-              } else {
-                polishNote = "（LLM 润色结果异常，已回退本地规则分句）";
-              }
-            } catch (polishErr) {
-              if (polishErr && polishErr.isCancelled) {
-                throw polishErr;
-              }
-              console.warn("[LyricForge] 本地 ASR 文本 LLM 润色失败，已回退本地规则分句:", polishErr);
-              polishNote = "（LLM 润色失败，已回退本地规则分句）";
-            }
-          }
-        }
+        const { finalLines, polished, polishNote } = await polishAsrLinesIfEnabled({
+          cfg,
+          gCfg,
+          resolvedSongId,
+          rawPlainLines,
+          streamGranularity,
+          signal: controller.signal,
+        });
 
         const plainText = finalLines.join("\n");
         const roughLrc = (asrRes && asrRes.roughLrc) || "";
@@ -579,6 +628,128 @@ export function createGenerator({
           ok: true,
           songId: resolvedSongId,
           mode: "local_asr",
+          polished,
+          lrc: plainText,
+          roughLrc,
+          plainLines: finalLines,
+          hasTimestamps: false,
+          provider: providerStr,
+        };
+      }
+
+      if (route === "cloud_asr") {
+        const audioSource = {
+          songId: resolvedSongId,
+          audioPath,
+          cacheDir: ncmCacheDir,
+          targetSampleRate: gCfg.audioSampleRate || 16000,
+          bitrateKbps: gCfg.audioBitrateKbps || 40,
+          maxDurationSec: 600,
+          useVocalSep: Boolean(gCfg.useVocalSep),
+          nvsModel,
+        };
+        if (nvsDir) audioSource.nvsDir = nvsDir;
+        if (vocalCacheDir) audioSource.vocalCacheDir = vocalCacheDir;
+
+        const streamGranularity = resolveStreamGranularity(cfg);
+        const asrRes = await transcribeCloudAsr({
+          endpoint: cloudAsrEndpoint,
+          audioSource,
+          proxy: cfg.proxy,
+          signal: controller.signal,
+          nativeBridge,
+          transport,
+          onProgress: (prog) => {
+            if (!prog) return;
+            if (prog.state === "separating") {
+              notifyState(stateStore, {
+                songId: resolvedSongId,
+                generateState: "separating",
+                hint: "正在分离人声...",
+              });
+            } else if (prog.state === "preparing_audio") {
+              notifyState(stateStore, {
+                songId: resolvedSongId,
+                generateState: "preparing_audio",
+                hint: "正在解码并压缩音频...",
+              });
+            } else if (prog.state === "connecting" || prog.state === "streaming") {
+              notifyState(stateStore, {
+                songId: resolvedSongId,
+                generateState: "transcribing",
+                hint: "正在云端 ASR 转写歌词...",
+              });
+            }
+          },
+        });
+
+        const rawPlainLines = Array.isArray(asrRes && asrRes.plainLines) ? asrRes.plainLines : [];
+        if (rawPlainLines.length === 0) {
+          const err = new Error("云端 ASR 未识别出有效人声歌词（可能为纯音乐）");
+          err.errorCode = "NO_SPEECH_DETECTED";
+          throw err;
+        }
+
+        // 先将云端 ASR 初稿上屏，若开启润色则流式原地更新
+        if (gCfg.localAsrPolish && sink && typeof sink.streamGeneratedLyrics === "function") {
+          sink.streamGeneratedLyrics(resolvedSongId, "", rawPlainLines, false, {
+            isPartialTail: false,
+            granularity: streamGranularity,
+          });
+        }
+
+        const { finalLines, polished, polishNote } = await polishAsrLinesIfEnabled({
+          cfg,
+          gCfg,
+          resolvedSongId,
+          rawPlainLines,
+          streamGranularity,
+          signal: controller.signal,
+        });
+
+        const plainText = finalLines.join("\n");
+        const roughLrc = (asrRes && asrRes.roughLrc) || "";
+        const protoName = cloudAsrEndpoint.protocol || "openai-audio";
+        const modelName = cloudAsrEndpoint.model || "";
+        const providerStr = polished
+          ? `cloud_asr:${protoName}:${modelName}+llm`
+          : `cloud_asr:${protoName}:${modelName}`;
+        const now = Date.now();
+
+        await updateCacheBranchSafe(cache, resolvedSongId, (doc) => {
+          const next = doc || { v: 2, songId: resolvedSongId };
+          next.generated = {
+            provider: providerStr,
+            mode: "cloud_asr",
+            polished,
+            lrc: plainText,
+            roughLrc,
+            plainLines: finalLines,
+            hasTimestamps: false,
+            savedAt: now,
+          };
+          next.updatedAt = now;
+          return next;
+        });
+
+        // hasTimestamps = false 驱动 NLA v3 无时间轴盲对齐产出 20ms 逐字时间轴
+        if (sink && typeof sink.applyGeneratedLyrics === "function") {
+          sink.applyGeneratedLyrics(resolvedSongId, plainText, finalLines, false);
+        }
+
+        notifyState(stateStore, {
+          songId: resolvedSongId,
+          generateState: "done",
+          hint: polished
+            ? `云端 ASR 识别并润色完成（共 ${finalLines.length} 句）`
+            : `云端 ASR 识别完成（共 ${finalLines.length} 句）${polishNote}`,
+          error: "",
+        });
+
+        return {
+          ok: true,
+          songId: resolvedSongId,
+          mode: "cloud_asr",
           polished,
           lrc: plainText,
           roughLrc,

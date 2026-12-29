@@ -166,6 +166,12 @@ struct HttpAudioSourceSpec {
     std::string nvsModel;
     std::wstring nvsDir;
     std::wstring vocalCacheDir;
+    // 上传编码模式："base64"（默认，替换 body 中 {{AUDIO_BASE64}}）| "multipart" | "binary"
+    std::string bodyMode = "base64";
+    std::string fileFieldName = "file";
+    std::string fileName = "audio.mp3";
+    std::string contentType = "audio/mpeg";
+    std::vector<std::pair<std::string, std::string>> formFields;
 };
 
 struct HttpRequestSpec {
@@ -421,6 +427,40 @@ public:
                 spec.audioSource.nvsModel = audioObj->GetString("nvsModel", "");
                 spec.audioSource.nvsDir = Utf8ToWideHttp(audioObj->GetString("nvsDir", ""));
                 spec.audioSource.vocalCacheDir = Utf8ToWideHttp(audioObj->GetString("vocalCacheDir", ""));
+                std::string bm = ToLowerAscii(TrimStr(audioObj->GetString("bodyMode", "base64")));
+                if (bm == "multipart" || bm == "binary") {
+                    spec.audioSource.bodyMode = bm;
+                } else {
+                    spec.audioSource.bodyMode = "base64";
+                }
+                std::string ffn = TrimStr(audioObj->GetString("fileFieldName", "file"));
+                if (!ffn.empty()) spec.audioSource.fileFieldName = ffn;
+                std::string fn = TrimStr(audioObj->GetString("fileName", "audio.mp3"));
+                if (!fn.empty()) spec.audioSource.fileName = fn;
+                std::string ct = TrimStr(audioObj->GetString("contentType", "audio/mpeg"));
+                if (!ct.empty()) spec.audioSource.contentType = ct;
+                if (const JsonValue* fieldsVal = audioObj->Find("formFields")) {
+                    if (fieldsVal->IsArray()) {
+                        for (const auto& item : fieldsVal->arrVal) {
+                            if (!item.IsObject()) continue;
+                            std::string k = item.GetString("name", "");
+                            std::string v = item.GetString("value", "");
+                            if (!k.empty()) spec.audioSource.formFields.emplace_back(k, v);
+                        }
+                    } else if (fieldsVal->IsObject()) {
+                        for (const auto& kv : fieldsVal->objVal) {
+                            if (kv.second.IsString()) {
+                                spec.audioSource.formFields.emplace_back(kv.first, kv.second.strVal);
+                            } else if (kv.second.IsBool()) {
+                                spec.audioSource.formFields.emplace_back(kv.first, kv.second.boolVal ? "true" : "false");
+                            } else if (kv.second.IsNumber()) {
+                                std::ostringstream ns;
+                                ns << kv.second.numVal;
+                                spec.audioSource.formFields.emplace_back(kv.first, ns.str());
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -816,13 +856,57 @@ private:
             if (req->cancelled.load()) { SetCancelled(req); return; }
 
             size_t mp3ByteLen = mp3Bytes.size();
-            std::string b64 = Base64Encode(mp3Bytes);
+            auto upsertHeader = [&](const std::string& key, const std::string& val) {
+                std::string keyLow = ToLowerAscii(key);
+                for (auto& kv : spec.headers) {
+                    if (ToLowerAscii(kv.first) == keyLow) {
+                        kv.second = val;
+                        return;
+                    }
+                }
+                spec.headers.emplace_back(key, val);
+            };
+            auto sanitizeDispositionParam = [](const std::string& s) {
+                std::string out;
+                out.reserve(s.size());
+                for (char ch : s) {
+                    if (ch == '"' || ch == '\r' || ch == '\n') continue;
+                    out.push_back(ch);
+                }
+                return out;
+            };
+
+            if (spec.audioSource.bodyMode == "binary") {
+                spec.body.assign(reinterpret_cast<const char*>(mp3Bytes.data()), mp3Bytes.size());
+                upsertHeader("Content-Type", spec.audioSource.contentType);
+            } else if (spec.audioSource.bodyMode == "multipart") {
+                std::string boundary = "----LyricForgeFormBoundary" +
+                                       std::to_string(req->reqId) + "_" +
+                                       std::to_string(GetTickCount64());
+                std::string out;
+                out.reserve(mp3Bytes.size() + 2048);
+                for (const auto& kv : spec.audioSource.formFields) {
+                    out += "--" + boundary + "\r\n";
+                    out += "Content-Disposition: form-data; name=\"" + sanitizeDispositionParam(kv.first) + "\"\r\n\r\n";
+                    out += kv.second + "\r\n";
+                }
+                out += "--" + boundary + "\r\n";
+                out += "Content-Disposition: form-data; name=\"" +
+                       sanitizeDispositionParam(spec.audioSource.fileFieldName) +
+                       "\"; filename=\"" + sanitizeDispositionParam(spec.audioSource.fileName) + "\"\r\n";
+                out += "Content-Type: " + spec.audioSource.contentType + "\r\n\r\n";
+                out.append(reinterpret_cast<const char*>(mp3Bytes.data()), mp3Bytes.size());
+                out += "\r\n--" + boundary + "--\r\n";
+                spec.body.swap(out);
+                upsertHeader("Content-Type", "multipart/form-data; boundary=" + boundary);
+            } else {
+                std::string b64 = Base64Encode(mp3Bytes);
+                ReplaceAllInPlace(spec.body, "{{AUDIO_BASE64}}", b64);
+                b64.clear();
+                b64.shrink_to_fit();
+            }
             mp3Bytes.clear();
             mp3Bytes.shrink_to_fit();
-
-            ReplaceAllInPlace(spec.body, "{{AUDIO_BASE64}}", b64);
-            b64.clear();
-            b64.shrink_to_fit();
 
             {
                 std::lock_guard<std::mutex> lk(req->mu);
