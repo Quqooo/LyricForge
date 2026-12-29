@@ -39,9 +39,9 @@ function getTaskLabel(key, val) {
   if (status === "preparing_audio") return `${label}（音频编码中）`;
   if (status === "decoding") return `${label}（解码音频中）`;
   if (status === "separating") return `${label}（人声分离中）`;
-  if (status === "vad") return `${label}（VAD 切句中）`;
-  if (status === "transcribing") return `${label}（本地识别中）`;
-  if (status === "polishing") return `${label}（LLM 润色分行中）`;
+  if (status === "vad") return `${label}（语音检测中）`;
+  if (status === "transcribing") return `${label}（语音识别中）`;
+  if (status === "polishing") return `${label}（润色断句中）`;
   if (val && typeof val === "object" && val.stageLabel) {
     return `${label}（${val.stageLabel}）`;
   }
@@ -273,7 +273,7 @@ export function createTopbar({ publicApi = null, getPublicApi = null, getConfig 
       statusEl.className = "lf-topbar-status";
       statusEl.textContent =
         parts.join(" · ") ||
-        (st.hasLyrics ? "当前曲歌词已就绪，可使用上方按钮强制执行或重新处理" : "当前曲暂无歌词，可点击「生成歌词」强制听写");
+        (st.hasLyrics ? "当前歌曲歌词已就绪，可随时手动重新生成、翻译或对齐" : "当前歌曲暂无歌词，可点击「生成歌词」开始听写");
     }
   }
 

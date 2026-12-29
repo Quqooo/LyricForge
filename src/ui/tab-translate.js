@@ -16,21 +16,21 @@ const PROMPT_SUBTABS = [
     configField: "translatePrompt",
     tabLabel: "翻译提示词",
     editorLabel: "仅翻译提示词",
-    editorDesc: "控制仅执行翻译时的目标语言与文风（不设语言下拉框，完全由提示词控制）",
+    editorDesc: "控制仅翻译时的目标语言与文风，可在提示词中自由指定语言",
   },
   {
     key: "romanize",
     configField: "romanizePrompt",
     tabLabel: "音译提示词",
     editorLabel: "仅音译提示词",
-    editorDesc: "控制仅执行音译或独立端点拆分请求时的注音规则",
+    editorDesc: "控制仅音译或使用独立模型时的注音风格与规则",
   },
   {
     key: "combined",
     configField: "combinedPrompt",
     tabLabel: "合并请求提示词",
-    editorLabel: "翻译 + 音译合并请求提示词",
-    editorDesc: "音译复用翻译模型且同时需要翻译与音译时，单次流式请求同时产出译文与音译",
+    editorLabel: "翻译 + 音译合并提示词",
+    editorDesc: "共用同一模型且同时需要翻译与音译时，单次请求一并生成",
   },
 ];
 
@@ -62,8 +62,8 @@ export function createTranslateTab({ getConfig, updateConfig, saveConfig, events
     savePatch({ autoTranslate: checked });
   });
   const rowAutoTranslate = createRow(
-    "外语歌自动翻译（忽略纯音乐）",
-    "检测到外语歌且无官方翻译时自动流式翻译；顶部「翻译」按钮为手动强制触发，不忽略纯音乐",
+    "自动翻译外语歌词",
+    "检测到外语歌曲且无官方译文时自动翻译（跳过纯音乐）；顶部「翻译」按钮可手动强制触发",
     swAutoTranslate.el
   );
 
@@ -71,8 +71,8 @@ export function createTranslateTab({ getConfig, updateConfig, saveConfig, events
     savePatch({ autoRomanize: checked });
   });
   const rowAutoRomanize = createRow(
-    "外语歌自动音译（忽略纯音乐）",
-    "检测到外语歌且无官方音译时自动生成注音；顶部「音译」按钮为手动强制触发，不忽略纯音乐",
+    "自动生成外语音译",
+    "检测到外语歌曲且无官方音译时自动注音（跳过纯音乐）；顶部「音译」按钮可手动强制触发",
     swAutoRomanize.el
   );
 
@@ -80,8 +80,8 @@ export function createTranslateTab({ getConfig, updateConfig, saveConfig, events
     savePatch({ attachAudio: checked });
   });
   const rowAttachAudio = createRow(
-    "附带原生音频辅助理解",
-    "默认关闭；开启后随请求附带 MP3 音频辅助多语语境判断，若模型拒绝音频输入则自动回退纯文本请求",
+    "附带音频辅助理解",
+    "请求时附带压缩音频辅助把握语境；不支持音频输入的模型会自动回退为纯文本",
     swAttachAudio.el
   );
 
@@ -96,8 +96,8 @@ export function createTranslateTab({ getConfig, updateConfig, saveConfig, events
     }
   );
   const rowThreshold = createRow(
-    "正向外语判定阈值",
-    "歌词中至少包含设定句数的明确非中文外语内容（排除空行、间奏与作词作曲等元信息行）时触发自动任务，默认 2 句",
+    "外语判定最少句数",
+    "歌词中至少包含设定句数的非中文内容时才触发自动任务（自动排除空行与作词作曲等元信息），默认 2 句",
     thresholdRange.el
   );
 
@@ -107,8 +107,8 @@ export function createTranslateTab({ getConfig, updateConfig, saveConfig, events
   cardStrategy.el.appendChild(rowThreshold.el);
   el.appendChild(cardStrategy.el);
 
-  // ── 卡片 2：翻译独立端点（方案 A） ─────────────────────────────────────────
-  const cardEndpoint = createCard("翻译独立端点（方案 A）");
+  // ── 卡片 2：翻译模型接口 ───────────────────────────────────────────────────
+  const cardEndpoint = createCard("翻译模型接口");
   const translateEndpointForm = createEndpointForm({
     endpoint: tr.endpoint,
     onChange: (nextEp) => {
@@ -118,8 +118,8 @@ export function createTranslateTab({ getConfig, updateConfig, saveConfig, events
   cardEndpoint.el.appendChild(translateEndpointForm.el);
   el.appendChild(cardEndpoint.el);
 
-  // ── 卡片 3：音译端点配置 ───────────────────────────────────────────────────
-  const cardRomaEndpoint = createCard("音译端点配置");
+  // ── 卡片 3：音译模型接口 ───────────────────────────────────────────────────
+  const cardRomaEndpoint = createCard("音译模型接口");
 
   const romanizeCollapse = document.createElement("div");
   romanizeCollapse.className = "lf-collapse" + (tr.romanizeIndependent ? "" : " is-hidden");
@@ -129,8 +129,8 @@ export function createTranslateTab({ getConfig, updateConfig, saveConfig, events
     romanizeCollapse.classList.toggle("is-hidden", !checked);
   });
   const rowRomaIndependent = createRow(
-    "为音译指定独立模型端点",
-    "默认关闭：音译复用上方翻译模型，并在同时需要翻译与音译时合并为单次 [行号|T]/[行号|R] 流式请求；开启后拆分为独立并行请求",
+    "使用独立音译模型",
+    "默认关闭：复用上方翻译模型并合并单次请求；开启后可使用独立接口并行处理音译",
     swRomaIndependent.el
   );
 
@@ -146,8 +146,8 @@ export function createTranslateTab({ getConfig, updateConfig, saveConfig, events
   cardRomaEndpoint.el.appendChild(romanizeCollapse);
   el.appendChild(cardRomaEndpoint.el);
 
-  // ── 卡片 4：3 套提示词切换编辑与只读格式约束 ───────────────────────────────
-  const cardPrompts = createCard("提示词模板与锁定格式约束");
+  // ── 卡片 4：提示词模板 ─────────────────────────────────────────────────────
+  const cardPrompts = createCard("提示词模板");
 
   const subTabsBar = document.createElement("div");
   subTabsBar.className = "lf-prompt-tabs";

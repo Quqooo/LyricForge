@@ -12,14 +12,14 @@ import {
 } from "./components.js";
 
 const PROXY_MODE_OPTIONS = [
-  { value: "system", label: "system · 跟随系统代理 / PAC" },
-  { value: "none", label: "none · 直连（不使用代理）" },
-  { value: "custom", label: "custom · 自定义 HTTP/HTTPS 代理" },
+  { value: "system", label: "跟随系统代理 / PAC" },
+  { value: "none", label: "直连（不使用代理）" },
+  { value: "custom", label: "自定义 HTTP / HTTPS 代理" },
 ];
 
 const STREAM_GRANULARITY_OPTIONS = [
-  { value: "line", label: "line · 逐句实时推送（全宿主通用）" },
-  { value: "char", label: "char · 逐字实时流式（RNPN-Native 专属）" },
+  { value: "line", label: "逐句更新（全宿主通用）" },
+  { value: "char", label: "逐字流式（RNPN-Native 专属）" },
 ];
 
 function formatBytes(bytes) {
@@ -174,15 +174,15 @@ export function createGeneralTab({
     }
   });
   const rowMaster = createRow(
-    "启用 LyricForge 插件",
-    "关闭后立即取消正在进行的生成、本地识别、对齐与翻译/音译任务，并停用歌词拦截注入与手动操作",
+    "启用 LyricForge",
+    "关闭后立即停止当前任务，并停用歌词生成、对齐与翻译功能",
     swMaster.el
   );
   cardMaster.el.appendChild(rowMaster.el);
   el.appendChild(cardMaster.el);
 
-  // ── 卡片 2：通用性能与音频解码 ─────────────────────────────────────────────
-  const cardPerf = createCard("通用性能与音频解码");
+  // ── 卡片 2：性能与显示 ─────────────────────────────────────────────────────
+  const cardPerf = createCard("性能与显示");
 
   const threadsRange = createRange(
     1,
@@ -196,8 +196,8 @@ export function createGeneralTab({
     }
   );
   const rowThreads = createRow(
-    "原生推理线程数",
-    "同时作用于 NLA v3 / SenseVoice 对齐与本地 NVS / VAD / ASR 推理，推荐 2 线程以保持界面流畅",
+    "本地推理线程数",
+    "作用于本地对齐、人声分离与语音识别，推荐 2 线程以兼顾界面流畅度",
     threadsRange.el
   );
 
@@ -213,14 +213,14 @@ export function createGeneralTab({
     }
   );
   const rowIdle = createRow(
-    "空闲自动卸载模型",
-    "无对齐或本地生成任务达到设定时长后，自动释放 Native 推理会话与 NVS/VAD/ASR 内存",
+    "空闲自动释放内存",
+    "无本地推理任务达到设定时长后，自动卸载模型释放内存",
     idleRange.el
   );
 
   const rowFormatInfo = createRow(
-    "音频解码兼容范围",
-    "原生 miniaudio 支持 FLAC / MP3 / WAV / AAC / OGG、本地曲库与网易云加密 .ncm / .uc 缓存（流式解密，无需落盘）"
+    "支持的音频格式",
+    "支持 FLAC / MP3 / WAV / AAC / OGG、本地曲库及网易云 .ncm / .uc 缓存"
   );
 
   const initGranularity =
@@ -234,8 +234,8 @@ export function createGeneralTab({
     { width: "260px" }
   );
   const rowGranularity = createRow(
-    "流式推送粒度",
-    "作用于歌词生成（LLM 听写/润色）与翻译/音译；逐字模式仅通过 RNPN-Native 统一接口（window.RNPN.lyrics）生效，网易云原生及其他歌词插件自动使用源替换与逐句级更新",
+    "流式更新粒度",
+    "控制歌词生成与翻译时的上屏节奏；逐字流式仅在 RNPN-Native 下生效，其他歌词插件自动按句更新",
     granularitySelect.el
   );
 
@@ -245,8 +245,8 @@ export function createGeneralTab({
   cardPerf.el.appendChild(rowFormatInfo.el);
   el.appendChild(cardPerf.el);
 
-  // ── 卡片 3：网络代理（Native WinHTTP 通道） ────────────────────────────────
-  const cardProxy = createCard("网络代理（Native WinHTTP 通道）");
+  // ── 卡片 3：网络代理 ───────────────────────────────────────────────────────
+  const cardProxy = createCard("网络代理");
 
   const proxyUrlCollapse = document.createElement("div");
   proxyUrlCollapse.className = "lf-collapse" + (proxyCfg.mode === "custom" ? "" : " is-hidden");
@@ -262,7 +262,7 @@ export function createGeneralTab({
   );
   const rowProxyMode = createRow(
     "代理模式",
-    "作用于全部 Native WinHTTP 通道请求（云端生成、翻译、音译与模型按需下载）",
+    "作用于云端生成、翻译、音译及模型下载等全部网络请求",
     proxySelect.el
   );
 
@@ -275,7 +275,7 @@ export function createGeneralTab({
   });
   const rowProxyUrl = createRow(
     "自定义代理地址",
-    "WinHTTP 自定义代理仅支持 HTTP / HTTPS 代理，不支持 socks4:// 或 socks5://",
+    "仅支持 HTTP / HTTPS 代理地址，不支持 SOCKS 代理",
     proxyUrlInput.el
   );
   proxyUrlCollapse.appendChild(rowProxyUrl.el);
@@ -284,8 +284,8 @@ export function createGeneralTab({
   cardProxy.el.appendChild(proxyUrlCollapse);
   el.appendChild(cardProxy.el);
 
-  // ── 卡片 4：v2 分片缓存管理 ────────────────────────────────────────────────
-  const cardCache = createCard("本地分片缓存管理（v2）");
+  // ── 卡片 4：本地缓存管理 ───────────────────────────────────────────────────
+  const cardCache = createCard("本地缓存管理");
 
   let cacheFeedback = "";
 
@@ -311,7 +311,7 @@ export function createGeneralTab({
   );
   const rowLyricLimit = createRow(
     "歌词缓存数量上限",
-    "单曲 v2 分片缓存（生成 / 对齐 / 翻译 / 音译）保留上限，拖至最右端为无限制",
+    "单曲歌词（生成 / 对齐 / 翻译 / 音译）缓存上限，拖至最右端为无限制",
     lyricLimitRange.el
   );
 
@@ -336,7 +336,7 @@ export function createGeneralTab({
   );
   const rowVocalLimit = createRow(
     "人声分离缓存数量上限",
-    "NVS 纯人声 WAV 缓存保留上限（每首约 7–8 MB），拖至最右端为无限制",
+    "NVS 提取的纯人声缓存上限（每首约 7–8 MB），拖至最右端为无限制",
     vocalLimitRange.el
   );
 
@@ -392,8 +392,8 @@ export function createGeneralTab({
   cacheActions.appendChild(btnClearVocal);
 
   const rowCacheOps = createRow(
-    "按分支或作用域清理",
-    "各曲生成 / 对齐 / 翻译 / 音译独立分片保存；NVS 人声分离结果独立缓存（清理歌词缓存时默认保留以便重新生成复用）",
+    "清理缓存",
+    "歌词各分支独立保存；清理歌词缓存时默认保留人声缓存，方便重新生成时直接复用",
     cacheActions,
     { stack: true }
   );

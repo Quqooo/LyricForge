@@ -240,8 +240,8 @@ export function createGenerateTab({
     gen.cloudAsr || {}
   );
 
-  // ── 卡片 1：生成路线与前处理策略 ───────────────────────────────────────────
-  const cardStrategy = createCard("歌词生成路线与前处理策略");
+  // ── 卡片 1：生成方式与前处理 ───────────────────────────────────────────────
+  const cardStrategy = createCard("生成方式与前处理");
 
   const segGroup = document.createElement("div");
   segGroup.className = "lf-seg-group";
@@ -294,7 +294,7 @@ export function createGenerateTab({
 
   const rowRoute = createRow(
     "歌词生成路线",
-    "原生音频LLM：大模型直听音频听写；本地ASR：全程离线转写；云端ASR：调用外部语音转写接口（ASR 路线自动衔接 NLA v3 盲对齐）",
+    "原生音频LLM 由大模型直听生成；本地ASR 离线识别；云端ASR 调用语音转写接口（ASR 路线自动衔接逐字对齐）",
     segGroup
   );
 
@@ -302,22 +302,22 @@ export function createGenerateTab({
     savePatch({ auto: checked });
   });
   const rowAuto = createRow(
-    "无歌词且非纯音乐时自动生成",
-    "默认关闭；自动模式跳过纯音乐。顶部「生成歌词」按钮为手动强制生成，不忽略纯音乐",
+    "无歌词时自动生成",
+    "默认关闭，自动跳过纯音乐；顶部「生成歌词」按钮始终强制执行",
     swAuto.el
   );
 
   const badgeNvs = createBadge(
-    gen.useVocalSep ? "NVS 已启用" : "三路线可用",
+    gen.useVocalSep ? "已启用" : "可选",
     gen.useVocalSep ? "ok" : "muted"
   );
   const swVocalSep = createSwitch(Boolean(gen.useVocalSep), (checked) => {
     savePatch({ useVocalSep: checked });
-    badgeNvs.set(checked ? "NVS 已启用" : "三路线可用", checked ? "ok" : "muted");
+    badgeNvs.set(checked ? "已启用" : "可选", checked ? "ok" : "muted");
   });
   const rowVocalSep = createRow(
-    "生成前使用 NVS 分离人声",
-    "作用于原生音频LLM、本地ASR 与云端ASR（编码/转写前去伴奏），开启后需在下方下载对应 NVS 模型",
+    "生成前分离人声（NVS）",
+    "识别或上传前先提取纯人声以降低伴奏干扰（三种路线均适用，需先在下方下载 NVS 模型）",
     swVocalSep.el,
     { badgeEl: badgeNvs.el }
   );
@@ -336,7 +336,7 @@ export function createGenerateTab({
   );
   const rowNvsModel = createRow(
     "NVS 人声分离档位",
-    "标准档 nvs-m-v1（~25.4 MB，速度快）或极致档 nvs-p-v5（~200.6 MB，SDR 10.90 dB）；兼容别名 nvs-p-v1",
+    "NVS-M v1 体积小、速度快；NVS-P v5 人声更干净，但模型较大、耗时更长",
     nvsModelSelect.el
   );
 
@@ -346,8 +346,8 @@ export function createGenerateTab({
   cardStrategy.el.appendChild(rowNvsModel.el);
   el.appendChild(cardStrategy.el);
 
-  // ── 卡片 2A：云端原生音频 LLM 端点与 MP3 编码 ──────────────────────────────
-  const cardCloud = createCard("云端原生音频端点与编码（方案 A）");
+  // ── 卡片 2A：原生音频LLM 接口与音频压缩 ────────────────────────────────────
+  const cardCloud = createCard("原生音频LLM 接口与音频压缩");
 
   const bitrateSelect = createGlassSelect(
     BITRATE_OPTIONS,
@@ -360,8 +360,8 @@ export function createGenerateTab({
     { width: "260px" }
   );
   const rowBitrate = createRow(
-    "MP3 压缩档位",
-    "Native 侧解码为 16 kHz 单声道并静态编码为 MP3，注入请求体 {{AUDIO_BASE64}}（开启 NVS 时先分离人声）",
+    "音频压缩码率",
+    "上传前自动压缩为单声道 MP3（开启人声分离时先去伴奏），码率越低越省流量",
     bitrateSelect.el
   );
 
@@ -374,18 +374,18 @@ export function createGenerateTab({
   const endpointNote = document.createElement("div");
   endpointNote.className = "lf-note";
   endpointNote.textContent =
-    "不做模型白名单限制，直接发送原生音频请求；若接口拒绝音频输入将明确提示不支持。生成完成后自动串联 NLA v3 无时间轴盲对齐与翻译/音译流水线。";
+    "不做模型白名单限制；若所选模型不支持音频输入将直接提示。生成完成后会自动衔接逐字对齐与翻译。";
 
   cardCloud.el.appendChild(rowBitrate.el);
   cardCloud.el.appendChild(endpointForm.el);
   cardCloud.el.appendChild(endpointNote);
   el.appendChild(cardCloud.el);
 
-  // ── 卡片 2A-Prompt：云端生成提示词 ─────────────────────────────────────────
-  const cardPrompt = createCard("云端生成提示词");
+  // ── 卡片 2A-Prompt：原生音频LLM 提示词 ────────────────────────────────────
+  const cardPrompt = createCard("生成提示词");
   const promptEditor = createPromptEditor({
     label: "自定义歌词生成提示词",
-    desc: "可自由调整听写语言偏好、分句风格与时间戳要求；底部格式约束不可编辑",
+    desc: "可调整听写语言偏好、分句风格与时间戳要求；底部格式约束不可编辑",
     value: gen.prompt || "",
     defaultText: DEFAULT_PROMPTS.generate,
     readonlyConstraint: FORMAT_CONSTRAINTS.generate,
@@ -402,7 +402,7 @@ export function createGenerateTab({
   el.appendChild(cardPrompt.el);
 
   // ── 卡片 2B：本地ASR 参数 ──────────────────────────────────────────────────
-  const cardLocalAsr = createCard("本地ASR 与 Silero VAD 参数");
+  const cardLocalAsr = createCard("本地ASR 与语音检测");
 
   const localAsrModelSelect = createGlassSelect(
     LOCAL_ASR_MODEL_OPTIONS,
@@ -417,7 +417,7 @@ export function createGenerateTab({
   );
   const rowLocalAsrModel = createRow(
     "本地 ASR 识别模型",
-    "SenseVoice-small 与对齐共享模型（~228 MB）；Qwen3-ASR-0.6B 为拆分子模型 LLM-ASR（~987 MB）",
+    "SenseVoice-small 轻量且与对齐共用模型；Qwen3-ASR-0.6B 多语种识别精度更高",
     localAsrModelSelect.el
   );
 
@@ -431,7 +431,7 @@ export function createGenerateTab({
   );
   const rowLocalAsrLang = createRow(
     "识别语言提示",
-    "auto 自动识别语种，或显式指定 zh / yue / en / ja / ko 提升特定语种准确率",
+    "默认自动识别语种，也可手动指定主语种提升准确率",
     localAsrLangSelect.el
   );
 
@@ -451,15 +451,15 @@ export function createGenerateTab({
     }
   );
   const rowVadThreshold = createRow(
-    "Silero VAD 人声判定阈值",
-    "过滤纯前奏/间奏避免 ASR 幻觉，默认 0.45（越低越敏感，越高越严格）",
+    "人声检测灵敏度（VAD 阈值）",
+    "过滤纯前奏与间奏，减少误识别；默认 0.45，数值越低越敏感",
     vadThresholdRange.el
   );
 
   const localAsrNote = document.createElement("div");
   localAsrNote.className = "lf-note";
   localAsrNote.textContent =
-    "闭环流水线：44.1/48 kHz 立体声解码 →（可选 NVS 人声分离）→ 16 kHz 单声道 + Silero VAD 切句 → 本地 ASR 转写 + 标点/气口均衡分句 →（可选文本 LLM 润色纠错）→ NLA v3 无时间轴盲对齐（20 ms 逐字）→（可选流式翻译/音译）→ v2 分片缓存。";
+    "流程：人声分离（可选）→ 语音检测切句 → 本地识别与智能断句 → 文本润色（可选）→ NLA v3 逐字对齐。";
 
   cardLocalAsr.el.appendChild(rowLocalAsrModel.el);
   cardLocalAsr.el.appendChild(rowLocalAsrLang.el);
@@ -467,8 +467,8 @@ export function createGenerateTab({
   cardLocalAsr.el.appendChild(localAsrNote);
   el.appendChild(cardLocalAsr.el);
 
-  // ── 卡片 2C：云端ASR 端点与协议配置 ────────────────────────────────────────
-  const cardCloudAsr = createCard("云端ASR 接口与编码配置");
+  // ── 卡片 2C：云端ASR 接口与音频压缩 ────────────────────────────────────────
+  const cardCloudAsr = createCard("云端ASR 接口与音频压缩");
 
   function saveCloudAsrPatch(patch) {
     const cur = (typeof getConfig === "function" ? getConfig() : null) || {};
@@ -487,8 +487,8 @@ export function createGenerateTab({
     { width: "260px" }
   );
   const rowCloudAsrBitrate = createRow(
-    "MP3 压缩档位",
-    "Native 侧解码为 16 kHz 单声道并静态编码为 MP3 后直传云端 ASR（开启 NVS 时先分离人声并复用缓存）",
+    "音频压缩码率",
+    "上传前自动压缩为单声道 MP3（开启人声分离时先去伴奏并复用人声缓存）",
     cloudAsrBitrateSelect.el
   );
 
@@ -514,8 +514,8 @@ export function createGenerateTab({
     { width: "280px" }
   );
   const rowCloudAsrProto = createRow(
-    "云端 ASR 协议",
-    "OpenAI 兼容通吃 OpenAI / Groq / 硅基流动 / 中转站与自建 Whisper；Deepgram / ElevenLabs 走官方原生 REST",
+    "服务协议",
+    "OpenAI 兼容支持 OpenAI / Groq / 硅基流动及自建服务；Deepgram / ElevenLabs 走官方接口",
     cloudAsrProtoSelect.el
   );
 
@@ -526,20 +526,20 @@ export function createGenerateTab({
     onCommit: (val) => saveCloudAsrPatch({ baseUrl: val.trim() }),
   });
   const rowCloudAsrUrl = createRow(
-    "API Base URL",
-    "OpenAI 兼容自动拼接 /audio/transcriptions；Deepgram 拼接 /v1/listen；ElevenLabs 拼接 /v1/speech-to-text",
+    "Base URL",
+    "填写接口根地址，路径会自动补全（也可直接填写完整转写地址）",
     cloudAsrUrlInput.el
   );
 
   const cloudAsrKeyInput = createSecretInput({
     value: initCloudAsr.apiKey,
-    placeholder: "API Key（本地回环服务可留空）",
+    placeholder: "填写 API Key（本机服务端可留空）",
     width: "280px",
     onCommit: (val) => saveCloudAsrPatch({ apiKey: val.trim() }),
   });
   const rowCloudAsrKey = createRow(
     "API Key",
-    "OpenAI 使用 Bearer 鉴权，Deepgram 使用 Token 鉴权，ElevenLabs 使用 xi-api-key 请求头",
+    "仅保存在本机配置中，按所选协议自动附加对应鉴权请求头",
     cloudAsrKeyInput.el
   );
 
@@ -550,8 +550,8 @@ export function createGenerateTab({
     onCommit: (val) => saveCloudAsrPatch({ model: val.trim() }),
   });
   const rowCloudAsrModel = createRow(
-    "识别模型名",
-    "如 whisper-1、gpt-4o-transcribe、whisper-large-v3-turbo、FunAudioLLM/SenseVoiceSmall、nova-3、scribe_v1",
+    "模型名称",
+    "常用如 whisper-1、gpt-4o-transcribe、whisper-large-v3-turbo、nova-3、scribe_v1",
     cloudAsrModelInput.el
   );
 
@@ -563,7 +563,7 @@ export function createGenerateTab({
   );
   const rowCloudAsrLang = createRow(
     "识别语言提示",
-    "auto 自动检测语种，或显式指定主语种代码",
+    "默认自动识别语种，也可手动指定主语种",
     cloudAsrLangSelect.el
   );
 
@@ -574,8 +574,8 @@ export function createGenerateTab({
     onCommit: (val) => saveCloudAsrPatch({ prompt: val }),
   });
   const rowCloudAsrPrompt = createRow(
-    "上下文提示词（可选）",
-    "仅 OpenAI 兼容协议生效，可用于引导简繁体、专有名词或减少空段幻觉",
+    "识别提示词（可选）",
+    "仅 OpenAI 兼容协议生效，可用于引导简繁体或常见专有名词",
     cloudAsrPromptInput.el
   );
   rowCloudAsrPrompt.el.classList.toggle("is-hidden", (initCloudAsr.protocol || "openai-audio") !== "openai-audio");
@@ -583,7 +583,7 @@ export function createGenerateTab({
   const cloudAsrNote = document.createElement("div");
   cloudAsrNote.className = "lf-note";
   cloudAsrNote.textContent =
-    "闭环流水线：解码 →（可选 NVS 人声分离）→ 16 kHz 单声道 MP3 上传云端 ASR → 标点/气口均衡分句 →（可选文本 LLM 润色）→ NLA v3 无时间轴盲对齐（20 ms 逐字）→（可选流式翻译/音译）→ v2 缓存。";
+    "流程：人声分离（可选）→ 压缩上传云端转写 → 智能断句 → 文本润色（可选）→ NLA v3 逐字对齐。";
 
   cardCloudAsr.el.appendChild(rowCloudAsrBitrate.el);
   cardCloudAsr.el.appendChild(rowCloudAsrProto.el);
@@ -595,21 +595,21 @@ export function createGenerateTab({
   cardCloudAsr.el.appendChild(cloudAsrNote);
   el.appendChild(cardCloudAsr.el);
 
-  // ── 卡片 2D：ASR 后处理文本 LLM 润色（本地ASR 与云端ASR 共用） ───────────────
-  const cardAsrPolish = createCard("ASR 文本后处理润色（本地ASR / 云端ASR 共用）");
+  // ── 卡片 2D：ASR 文本润色（本地ASR / 云端ASR 共用） ────────────────────────
+  const cardAsrPolish = createCard("ASR 文本润色（本地 / 云端共用）");
 
   const badgePolish = createBadge(
-    gen.localAsrPolish ? "LLM 润色已启用" : "仅规则分句",
+    gen.localAsrPolish ? "已启用" : "未启用",
     gen.localAsrPolish ? "ok" : "muted"
   );
   const swLocalPolish = createSwitch(Boolean(gen.localAsrPolish), (checked) => {
     savePatch({ localAsrPolish: checked });
-    badgePolish.set(checked ? "LLM 润色已启用" : "仅规则分句", checked ? "ok" : "muted");
+    badgePolish.set(checked ? "已启用" : "未启用", checked ? "ok" : "muted");
     rowPolishPrompt.el.classList.toggle("is-hidden", !checked);
   });
   const rowLocalPolish = createRow(
-    "识别后使用文本 LLM 润色分行与纠错",
-    "复用「翻译」分页已配置的文本 LLM（无需额外配置接口），在 NLA v3 对齐前按演唱节奏断行并修正明显同音错字；若接口未配置或失败将自动回退规则分句",
+    "使用文本 LLM 润色断句与纠错",
+    "复用「翻译」页已配置的模型，在对齐前按演唱节奏断行并修正明显错字；未配置或失败时自动回退规则分句",
     swLocalPolish.el,
     { badgeEl: badgePolish.el }
   );
@@ -635,8 +635,8 @@ export function createGenerateTab({
   cardAsrPolish.el.appendChild(rowPolishPrompt.el);
   el.appendChild(cardAsrPolish.el);
 
-  // ── 卡片 3：生成与前处理模型按需下载与状态管理（NVS 对双路线保持可见） ──────
-  const cardModels = createCard("生成与前处理模型按需下载与状态管理");
+  // ── 卡片 3：本地模型管理 ───────────────────────────────────────────────────
+  const cardModels = createCard("本地模型管理");
 
   function createModelSlot({ slotTitle, initialProfileId, onMirrorChange }) {
     let profileId = initialProfileId;
@@ -876,7 +876,7 @@ export function createGenerateTab({
   }
 
   const slotNvs = createModelSlot({
-    slotTitle: "1. 人声分离（NVS · 三路线通用）",
+    slotTitle: "1. 人声分离（NVS）",
     initialProfileId: nvsModelToProfileId(initNvsModel),
     onMirrorChange: (_pid, val) => {
       savePatch({ nvsMirror: val });
@@ -892,7 +892,7 @@ export function createGenerateTab({
   });
 
   const slotLocalAsr = createModelSlot({
-    slotTitle: "3. 本地离线 ASR",
+    slotTitle: "3. 本地语音识别",
     initialProfileId: initLocalAsrModel,
     onMirrorChange: (pid, val) => {
       if (pid === "sense_voice") {
@@ -944,7 +944,7 @@ export function createGenerateTab({
     swAuto.setChecked(Boolean(latest.auto));
     swVocalSep.setChecked(Boolean(latest.useVocalSep));
     badgeNvs.set(
-      latest.useVocalSep ? "NVS 已启用" : "三路线可用",
+      latest.useVocalSep ? "已启用" : "可选",
       latest.useVocalSep ? "ok" : "muted"
     );
     nvsModelSelect.setValue(nvsModel);
@@ -973,7 +973,7 @@ export function createGenerateTab({
     );
     const polishOn = Boolean(latest.localAsrPolish);
     swLocalPolish.setChecked(polishOn);
-    badgePolish.set(polishOn ? "LLM 润色已启用" : "仅规则分句", polishOn ? "ok" : "muted");
+    badgePolish.set(polishOn ? "已启用" : "未启用", polishOn ? "ok" : "muted");
     rowPolishPrompt.el.classList.toggle("is-hidden", !polishOn);
     polishPromptEditor.setContent({
       value: latest.polishPrompt || "",

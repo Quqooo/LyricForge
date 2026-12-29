@@ -429,11 +429,11 @@ export function createSecretInput({ value = "", placeholder = "sk-...", onCommit
 }
 
 export const THINKING_LEVEL_OPTIONS = [
-  { value: "off", label: "关闭（推荐 · 显式关闭思考）" },
+  { value: "off", label: "关闭（推荐）" },
   { value: "low", label: "低（轻度思考）" },
   { value: "medium", label: "中（均衡思考）" },
   { value: "high", label: "高（深度思考）" },
-  { value: "auto", label: "跟随模型默认（不传思考参数）" },
+  { value: "auto", label: "跟随模型默认" },
 ];
 
 /**
@@ -486,7 +486,7 @@ export function createEndpointForm({ endpoint = {}, onChange }) {
     },
     { width: "260px" }
   );
-  const protoRow = createRow("接口协议", "统一通过 Native WinHTTP 流式通道请求，绕过 CORS 并兼容系统/自定义代理", protoSelect.el);
+  const protoRow = createRow("接口协议", "选择服务商对应的接口协议，自动遵循通用页代理设置", protoSelect.el);
 
   const baseUrlInput = createTextInput({
     value: cur.baseUrl,
@@ -500,14 +500,14 @@ export function createEndpointForm({ endpoint = {}, onChange }) {
     placeholder: "填写 API Key（本机服务端可留空）",
     onCommit: (val) => emitPatch({ apiKey: val.trim() }),
   });
-  const apiKeyRow = createRow("API Key", "仅保存在本地配置目录与 localStorage，不会上传至第三方", apiKeyInput.el);
+  const apiKeyRow = createRow("API Key", "仅保存在本机配置中，不会上传至第三方", apiKeyInput.el);
 
   const modelInput = createTextInput({
     value: cur.model,
     placeholder: protoMeta.model,
     onCommit: (val) => emitPatch({ model: val.trim() }),
   });
-  const modelRow = createRow("模型名称", "不做前端白名单限制，直接发送对应协议请求", modelInput.el);
+  const modelRow = createRow("模型名称", "直接填写目标模型 ID，不做白名单限制", modelInput.el);
 
   const thinkingSelect = createGlassSelect(
     THINKING_LEVEL_OPTIONS,
@@ -519,7 +519,7 @@ export function createEndpointForm({ endpoint = {}, onChange }) {
   );
   const thinkingRow = createRow(
     "思考等级",
-    "默认为「关闭」并显式传递关闭参数（避免默认开启思考的模型浪费耗时）；若接口不支持该参数，关闭档会自动回退不传",
+    "默认显式关闭思考以减少耗时；不支持该参数的接口会自动回退不传",
     thinkingSelect.el
   );
 
@@ -581,7 +581,7 @@ export function createPromptEditor({
   footer.className = "lf-prompt-footer";
   const tip = document.createElement("small");
   tip.style.opacity = "0.66";
-  tip.textContent = "失去焦点或停止输入后自动保存；留空或恢复默认将使用内置模板";
+  tip.textContent = "修改后自动保存；留空或点击「恢复默认」将使用内置模板";
   const resetBtn = createButton("恢复默认", function () {
     curValue = "";
     textarea.value = curDefault;
@@ -595,7 +595,7 @@ export function createPromptEditor({
   readonlyBox.className = "lf-readonly-box";
   const readonlyTitle = document.createElement("div");
   readonlyTitle.className = "lf-readonly-title";
-  readonlyTitle.textContent = "只读输出格式约束（运行时自动拼接在系统提示词末尾，不可编辑）";
+  readonlyTitle.textContent = "输出格式约束（自动附加，不可编辑）";
   const readonlyPre = document.createElement("pre");
   readonlyPre.className = "lf-readonly-text";
   readonlyBox.appendChild(readonlyTitle);

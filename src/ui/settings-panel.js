@@ -48,11 +48,11 @@ export function createSettingsPanel(ctx) {
   h2.textContent = "LyricForge";
   const ver = document.createElement("span");
   ver.className = "lf-version";
-  ver.textContent = `v${resolvePublicApi()?.version || "0.1.0"} · 歌词生成 / 翻译 / 对齐 / 通用`;
+  ver.textContent = `v${resolvePublicApi()?.version || "0.1.0"} · 歌词生成 · 翻译 · 逐字对齐`;
   titleWrap.appendChild(h2);
   titleWrap.appendChild(ver);
 
-  const nativeBadge = createBadge("检测原生模块…", "muted");
+  const nativeBadge = createBadge("检测原生组件…", "muted");
   header.appendChild(titleWrap);
   header.appendChild(nativeBadge.el);
   panel.appendChild(header);
@@ -137,14 +137,14 @@ export function createSettingsPanel(ctx) {
 
   function syncNativeBadge() {
     if (nativeBridge?.checkNativeAvailable?.()) {
-      nativeBadge.set("Native DLL 就绪", "ok");
+      nativeBadge.set("原生组件就绪", "ok");
     } else {
-      nativeBadge.set("Native DLL 未加载", "warn");
+      nativeBadge.set("原生组件未加载", "warn");
     }
   }
 
   function refreshAll() {
-    ver.textContent = `v${resolvePublicApi()?.version || "0.1.0"} · 歌词生成 / 翻译 / 对齐 / 通用`;
+    ver.textContent = `v${resolvePublicApi()?.version || "0.1.0"} · 歌词生成 · 翻译 · 逐字对齐`;
     syncNativeBadge();
     topbar.refresh();
     const activeView = tabViews[rememberedTab];

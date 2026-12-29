@@ -633,7 +633,7 @@ describe("M3: ui/settings-panel 4-tab UI", () => {
     tabBtns[0].click();
 
     // NVS switch is enabled on cloud_audio route
-    const vocalRow = findRowByTitle(h.panel, "生成前使用 NVS 分离人声");
+    const vocalRow = findRowByTitle(h.panel, "生成前分离人声（NVS）");
     const vocalInput = vocalRow.querySelector("input");
     assert.equal(vocalInput.disabled, false);
     vocalInput.checked = true;
@@ -650,8 +650,8 @@ describe("M3: ui/settings-panel 4-tab UI", () => {
     assert.equal(h.getCfg().generate.route, "local_asr");
 
     const cards = h.panel.querySelectorAll(".lf-card");
-    const cloudCard = cards.find((c) => c.querySelector(".lf-card-title")?.textContent.includes("云端原生音频端点"));
-    const localCard = cards.find((c) => c.querySelector(".lf-card-title")?.textContent.includes("本地ASR 与 Silero VAD"));
+    const cloudCard = cards.find((c) => c.querySelector(".lf-card-title")?.textContent.includes("原生音频LLM 接口"));
+    const localCard = cards.find((c) => c.querySelector(".lf-card-title")?.textContent.includes("本地ASR 与语音检测"));
     const cloudAsrCard = cards.find((c) => c.querySelector(".lf-card-title")?.textContent.includes("云端ASR 接口"));
     assert.equal(cloudCard.classList.contains("is-hidden"), true);
     assert.equal(localCard.classList.contains("is-hidden"), false);
@@ -757,13 +757,13 @@ describe("M3: ui/settings-panel 4-tab UI", () => {
     tabBtns[3].click(); // "通用"
 
     // Performance sliders -> syncNativeConfig
-    const threadsRow = findRowByTitle(h.panel, "原生推理线程数");
+    const threadsRow = findRowByTitle(h.panel, "本地推理线程数");
     const threadsInput = threadsRow.querySelector("input");
     threadsInput.value = "4";
     threadsInput.dispatchEvent(new Event("change"));
     assert.equal(h.getCfg().align.numThreads, 4);
 
-    const idleRow = findRowByTitle(h.panel, "空闲自动卸载模型");
+    const idleRow = findRowByTitle(h.panel, "空闲自动释放内存");
     const idleInput = idleRow.querySelector("input");
     idleInput.value = "12";
     idleInput.dispatchEvent(new Event("change"));
@@ -772,7 +772,7 @@ describe("M3: ui/settings-panel 4-tab UI", () => {
 
     // Proxy mode + custom URL
     const proxyRow = findRowByTitle(h.panel, "代理模式");
-    selectGlassOption(proxyRow.querySelector(".lf-select"), "custom");
+    selectGlassOption(proxyRow.querySelector(".lf-select"), "自定义");
     assert.equal(h.getCfg().proxy.mode, "custom");
     const proxyUrlRow = findRowByTitle(h.panel, "自定义代理地址");
     const proxyUrlInput = proxyUrlRow.querySelector("input");
@@ -782,7 +782,7 @@ describe("M3: ui/settings-panel 4-tab UI", () => {
 
     // Cache buttons
     const cacheBtns = h.panel.querySelectorAll(".lf-card").find((c) =>
-      c.querySelector(".lf-card-title")?.textContent.includes("本地分片缓存管理")
+      c.querySelector(".lf-card-title")?.textContent.includes("本地缓存管理")
     ).querySelectorAll("button");
     cacheBtns.find((b) => b.textContent === "清空全部缓存").click();
     cacheBtns.find((b) => b.textContent === "清空当前曲缓存").click();
@@ -797,7 +797,7 @@ describe("M3: ui/settings-panel 4-tab UI", () => {
     ]);
 
     // Master switch -> false cancels tasks and disables topbar action buttons
-    const masterRow = findRowByTitle(h.panel, "启用 LyricForge 插件");
+    const masterRow = findRowByTitle(h.panel, "启用 LyricForge");
     const masterInput = masterRow.querySelector("input");
     masterInput.checked = false;
     masterInput.dispatchEvent(new Event("change"));

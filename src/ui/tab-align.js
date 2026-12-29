@@ -139,7 +139,7 @@ export function createAlignTab({
   );
   const rowMirror = createRow(
     "下载源镜像",
-    "模型不内置于插件包，按需下载至 <BETTERNCM_PROFILE>\\LyricForge\\models（SenseVoice 与本地 ASR 共用目录）",
+    "模型按需下载至本地数据目录（SenseVoice 与本地 ASR 共用模型文件）",
     mirrorSelect.el
   );
 
@@ -231,8 +231,8 @@ export function createAlignTab({
   cardModel.el.appendChild(modelStatusLine);
   el.appendChild(cardModel.el);
 
-  // ── 卡片 2：对齐调度策略 ───────────────────────────────────────────────────
-  const cardSched = createCard("对齐调度与纠偏策略");
+  // ── 卡片 2：对齐策略 ───────────────────────────────────────────────────────
+  const cardSched = createCard("对齐策略");
 
   const swEnabled = createSwitch(alignCfg.enabled !== false, (checked) => {
     saveAlignPatch({ enabled: checked });
@@ -247,8 +247,8 @@ export function createAlignTab({
     }
   });
   const rowEnabled = createRow(
-    "启用纯 LRC 自动逐字对齐",
-    "仅作用于无原生逐字时间轴的歌曲；优先算当前句与后续句，其余后台异步补全",
+    "自动逐字对齐",
+    "对无逐字时间轴的 LRC 歌词自动生成逐字进度，优先对齐当前播放位置附近",
     swEnabled.el
   );
 
@@ -257,7 +257,7 @@ export function createAlignTab({
   });
   const rowPreAlign = createRow(
     "空闲预对齐下一首",
-    "当前曲对齐完成后，若播放队列下一首已缓存或为本地音频，后台提前对齐以实现切歌秒出",
+    "当前歌曲完成后，若下一首已缓存或为本地文件，则在后台提前对齐以实现切歌即现",
     swPreAlign.el
   );
 
@@ -265,15 +265,15 @@ export function createAlignTab({
     saveAlignPatch({ autoFixLrcOffset: checked });
   });
   const rowAutoFix = createRow(
-    "NLA v3 自动纠偏错轴 LRC",
-    "检测到官方 LRC 与实际音频存在整体一致偏移（≥ 1.5s 且一致性 ≥ 75%）时自动修正时间轴（仅 NLA v3 生效）",
+    "自动纠正错轴 LRC",
+    "检测到官方 LRC 整体偏移（≥ 1.5 秒）时自动修正时间轴（仅 NLA v3 支持）",
     swAutoFix.el
   );
 
   const notePerfMoved = document.createElement("div");
   notePerfMoved.className = "lf-note";
   notePerfMoved.textContent =
-    "原生线程数、空闲自动卸载时长、WinHTTP 网络代理与 v2 分片缓存清理已统一归入「通用」分页。";
+    "推理线程数、空闲释放内存、网络代理与缓存管理位于「通用」分页。";
 
   cardSched.el.appendChild(rowEnabled.el);
   cardSched.el.appendChild(rowPreAlign.el);
