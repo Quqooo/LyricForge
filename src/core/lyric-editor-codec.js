@@ -43,19 +43,19 @@ function parseTimestampMatch(minStr, secStr, fracStr) {
 }
 
 /**
- * 导出用于写入本地音频文件元数据的逐句 LRC 文本
- * - 有时间轴：标准 [mm:ss.xx] 逐句 LRC；若含译文则以同时间戳紧随其后（兼容主流播放器双语 LRC）
- * - 无时间轴：纯文本逐行输出
+ * 导出用于写入本地音频文件元数据的逐句 LRC 文本（完整保留空行/间奏时间轴，不包含音译）
+ * - 有时间轴：标准 [mm:ss.xx] 逐句 LRC；空行保留 [mm:ss.xx]；若含译文则以同时间戳紧随其后
+ * - 无时间轴：纯文本逐行输出（保留空行）
  */
 export function formatLyricsForAudioTag(lyrics, unsynced = false) {
   if (!Array.isArray(lyrics) || lyrics.length === 0) return "";
   const out = [];
   for (let i = 0; i < lyrics.length; i++) {
     const line = lyrics[i];
-    if (!line || isBlankOrInterludeLine(line)) continue;
-    const orig = String(line.originalLyric || "").replace(/[\r\n]+/g, " ").trim();
-    if (!orig) continue;
-    const trans = String(line.translatedLyric || "").replace(/[\r\n]+/g, " ").trim();
+    if (!line) continue;
+    const isBlank = isBlankOrInterludeLine(line);
+    const orig = isBlank ? "" : String(line.originalLyric || "").replace(/[\r\n]+/g, " ").trim();
+    const trans = isBlank ? "" : String(line.translatedLyric || "").replace(/[\r\n]+/g, " ").trim();
     if (unsynced || line.unsynced) {
       out.push(orig);
       if (trans) out.push(trans);
@@ -69,8 +69,8 @@ export function formatLyricsForAudioTag(lyrics, unsynced = false) {
 }
 
 /**
- * 将当前显示的歌词数组序列化为编辑器可编辑文本（含逐句时间戳与译文，不包含音译）
- * - 有时间轴：采用标准同时间戳双行 LRC（无需 [译] 前缀，同时间戳第二行自动识别并染色为译文）
+ * 将当前显示的歌词数组序列化为编辑器可编辑文本（完整保留逐句时间戳、空行与译文，不包含音译）
+ * - 有时间轴：采用标准同时间戳双行 LRC（无需 [译] 前缀，同时间戳第二行自动识别并染色为译文；空行保留 [mm:ss.xxx]）
  * - 无时间轴：译文保留 [译] 标记以区分原文与译文
  */
 export function serializeLyricsForEditor(lyrics, unsynced = false) {
@@ -78,10 +78,10 @@ export function serializeLyricsForEditor(lyrics, unsynced = false) {
   const out = [];
   for (let i = 0; i < lyrics.length; i++) {
     const line = lyrics[i];
-    if (!line || isBlankOrInterludeLine(line)) continue;
-    const orig = String(line.originalLyric || "").replace(/[\r\n]+/g, " ").trim();
-    if (!orig) continue;
-    const trans = String(line.translatedLyric || "").replace(/[\r\n]+/g, " ").trim();
+    if (!line) continue;
+    const isBlank = isBlankOrInterludeLine(line);
+    const orig = isBlank ? "" : String(line.originalLyric || "").replace(/[\r\n]+/g, " ").trim();
+    const trans = isBlank ? "" : String(line.translatedLyric || "").replace(/[\r\n]+/g, " ").trim();
 
     if (unsynced || line.unsynced) {
       out.push(orig);
@@ -173,7 +173,23 @@ export function parseEditedLyrics(rawText) {
       }
     }
 
-    if (!rest) continue;
+    if (!rest) {
+      // 带时间戳的空行（间奏/段落结束标记）完整保留，不再过滤
+      if (role === "orig" && times.length > 0) {
+        hasAnyTimestamp = true;
+        for (let t = 0; t < times.length; t++) {
+          lastOrigOrder = origEntries.length;
+          origEntries.push({
+            order: lastOrigOrder,
+            time: times[t],
+            hasTime: true,
+            originalLyric: "",
+            isInterlude: true,
+          });
+        }
+      }
+      continue;
+    }
 
     if (role === "orig") {
       if (times.length > 0) {
@@ -285,6 +301,7 @@ export function parseEditedLyrics(rawText) {
         order: e.order,
         time: t,
         originalLyric: e.originalLyric,
+        isInterlude: Boolean(e.isInterlude || !e.originalLyric),
       };
     });
     normalized.sort((a, b) => (a.time !== b.time ? a.time - b.time : a.order - b.order));
@@ -292,13 +309,15 @@ export function parseEditedLyrics(rawText) {
     for (let i = 0; i < normalized.length; i++) {
       const cur = normalized[i];
       const next = normalized[i + 1];
-      const dur = next ? Math.max(0, next.time - cur.time) : 5000;
+      const dur = next ? Math.max(0, next.time - cur.time) : cur.isInterlude ? 0 : 5000;
       origOrderToLineIdx.set(cur.order, i);
-      lines.push({
+      const item = {
         time: cur.time,
         duration: dur,
         originalLyric: cur.originalLyric,
-      });
+      };
+      if (cur.isInterlude) item.isInterlude = true;
+      lines.push(item);
     }
   }
 
@@ -325,6 +344,7 @@ export function parseEditedLyrics(rawText) {
           : -1;
 
         for (let j = 0; j < lines.length; j++) {
+          if (lines[j].isInterlude || !lines[j].originalLyric) continue;
           const diff = Math.abs(lines[j].time - item.time);
           if (diff > 50) continue;
           const alreadyHas = Boolean(lines[j][fieldName]);
@@ -356,6 +376,7 @@ export function parseEditedLyrics(rawText) {
           let bestNear = -1;
           let bestNearDiff = Infinity;
           for (let j = 0; j < lines.length; j++) {
+            if (lines[j].isInterlude || !lines[j].originalLyric) continue;
             const diff = Math.abs(lines[j].time - item.time);
             if (diff < bestNearDiff) {
               bestNearDiff = diff;
@@ -387,10 +408,11 @@ export function parseEditedLyrics(rawText) {
   const translatedLines = attachSecondary(transEntries, "translatedLyric");
   const romanizedLines = attachSecondary(romanEntries, "romanLyric");
 
-  const plainLines = lines.map((l) => l.originalLyric);
+  const plainLines = lines.filter((l) => !l.isInterlude && l.originalLyric).map((l) => l.originalLyric);
+  const blankCount = lines.filter((l) => l.isInterlude || !l.originalLyric).length;
   const syncedLrc = unsynced
     ? plainLines.join("\n")
-    : lines.map((l) => `${formatEditorTimestamp(l.time)}${l.originalLyric}`).join("\n");
+    : lines.map((l) => `${formatEditorTimestamp(l.time)}${l.originalLyric || ""}`).join("\n");
 
   return {
     lines,
@@ -401,7 +423,8 @@ export function parseEditedLyrics(rawText) {
     romanizedLines,
     warnings,
     stats: {
-      originalCount: lines.length,
+      originalCount: plainLines.length,
+      blankCount,
       translatedCount: Object.keys(translatedLines).length,
       romanizedCount: Object.keys(romanizedLines).length,
       warningCount: warnings.length,

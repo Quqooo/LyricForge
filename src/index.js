@@ -49,8 +49,7 @@ export function formatSyncedLrcFromLyrics(lyrics) {
   for (let i = 0; i < lyrics.length; i++) {
     const line = lyrics[i];
     if (!line) continue;
-    const text = String(line.originalLyric || "").trim();
-    if (!text && !line.isInterlude) continue;
+    const text = line.isInterlude ? "" : String(line.originalLyric || "").trim();
     out.push(`${formatLrcTimestampMs(line.time)}${text}`);
   }
   return out.join("\n");
@@ -457,11 +456,14 @@ function buildLinesFromCachedDoc(cacheDoc) {
       for (let i = 0; i < entries.length; i++) {
         const cur = entries[i];
         const next = entries[i + 1];
-        lines.push({
+        const isBlank = Boolean(cur.isInterlude || !cur.originalLyric);
+        const item = {
           time: cur.time,
-          duration: next ? Math.max(0, next.time - cur.time) : 5000,
-          originalLyric: cur.originalLyric,
-        });
+          duration: next ? Math.max(0, next.time - cur.time) : isBlank ? 0 : 5000,
+          originalLyric: isBlank ? "" : cur.originalLyric,
+        };
+        if (isBlank) item.isInterlude = true;
+        lines.push(item);
       }
       unsynced = false;
     }

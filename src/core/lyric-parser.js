@@ -311,6 +311,121 @@ export function alignedRecordToItems(alignedRec) {
   return items;
 }
 
+function getLineAlignedEndMs(line) {
+  if (!line || !Array.isArray(line.dynamicLyric) || line.dynamicLyric.length === 0) {
+    return -1;
+  }
+  let maxEnd = -1;
+  for (let i = 0; i < line.dynamicLyric.length; i++) {
+    const w = line.dynamicLyric[i];
+    if (!w) continue;
+    const t = Math.round(Number(w.time ?? w.t ?? 0));
+    const d = Math.max(0, Math.round(Number(w.duration ?? w.d ?? 0)));
+    if (Number.isFinite(t) && t + d > maxEnd) {
+      maxEnd = t + d;
+    }
+  }
+  return maxEnd;
+}
+
+/**
+ * 在保留所有空行/间奏行的前提下，按对齐后的逐字结束时间动态调和后续空行：
+ * - 未占用空行时间：完整保留原空行
+ * - 部分占用空行时间：将空行起始时间后移至上一句逐字结束时间并缩减其持续时长
+ * - 完全占用空行时间：移除该空行
+ */
+export function reconcileBlankLinesAfterAlign(lyrics) {
+  if (!Array.isArray(lyrics) || lyrics.length === 0) {
+    return { lyrics: Array.isArray(lyrics) ? [] : [], changed: false, structuralChanged: false };
+  }
+
+  const out = [];
+  let structuralChanged = false;
+  let timeAdjusted = false;
+
+  let i = 0;
+  while (i < lyrics.length) {
+    const line = lyrics[i];
+    if (isBlankOrInterludeLine(line)) {
+      out.push(Object.assign({}, line));
+      i++;
+      continue;
+    }
+
+    const cur = Object.assign({}, line);
+    const curStart = Math.max(0, Math.round(Number(cur.time) || 0));
+    const alignedEnd = getLineAlignedEndMs(cur);
+
+    // 收集紧跟在当前有词行之后的连续空行
+    let k = i + 1;
+    while (k < lyrics.length && isBlankOrInterludeLine(lyrics[k])) {
+      k++;
+    }
+
+    if (k === i + 1 || alignedEnd < 0) {
+      out.push(cur);
+      i++;
+      continue;
+    }
+
+    const nextNonBlankStart =
+      k < lyrics.length ? Math.max(0, Math.round(Number(lyrics[k].time) || 0)) : -1;
+
+    const keptBlanks = [];
+    for (let j = i + 1; j < k; j++) {
+      const b = lyrics[j];
+      const bStart = Math.max(0, Math.round(Number(b.time) || 0));
+      let bEnd = -1;
+      if (j + 1 < k) {
+        bEnd = Math.max(bStart, Math.round(Number(lyrics[j + 1].time) || 0));
+      } else if (nextNonBlankStart >= 0) {
+        bEnd = Math.max(bStart, nextNonBlankStart);
+      } else if (Number(b.duration) > 0) {
+        bEnd = bStart + Math.round(Number(b.duration));
+      }
+
+      if (alignedEnd <= bStart) {
+        const untouched = Object.assign({}, b);
+        if (bEnd >= 0) untouched.duration = Math.max(0, bEnd - bStart);
+        keptBlanks.push(untouched);
+      } else if (bEnd >= 0 && alignedEnd >= bEnd) {
+        // 空行时间被完全占用，移除该空行
+        structuralChanged = true;
+      } else {
+        // 空行时间被部分占用，后移起点并缩减持续时长
+        const shrunk = Object.assign({}, b, { time: alignedEnd });
+        if (bEnd >= 0) {
+          shrunk.duration = Math.max(0, bEnd - alignedEnd);
+        }
+        keptBlanks.push(shrunk);
+        timeAdjusted = true;
+      }
+    }
+
+    // 同步延长当前有词行的 duration 覆盖至逐字结束（不超过下一句起点）
+    if (alignedEnd > curStart) {
+      const desiredDur = alignedEnd - curStart;
+      const curDur = Math.max(0, Math.round(Number(cur.duration) || 0));
+      if (desiredDur > curDur) {
+        const maxDur = nextNonBlankStart > curStart ? nextNonBlankStart - curStart : desiredDur;
+        cur.duration = Math.min(desiredDur, maxDur);
+      }
+    }
+
+    out.push(cur);
+    for (let m = 0; m < keptBlanks.length; m++) {
+      out.push(keptBlanks[m]);
+    }
+    i = k;
+  }
+
+  return {
+    lyrics: out,
+    changed: structuralChanged || timeAdjusted,
+    structuralChanged,
+  };
+}
+
 export function synthesizeYrcFromLrc(lrcText, cachedItemsOrRecord) {
   const entries = parseLrcEntries(lrcText);
   const cachedItems = Array.isArray(cachedItemsOrRecord)
@@ -319,15 +434,27 @@ export function synthesizeYrcFromLrc(lrcText, cachedItemsOrRecord) {
   if (!entries.length || !cachedItems.length) return "";
 
   const used = new Set();
-  const yrcLines = [];
+  const builtLines = [];
   let matchedCount = 0;
   let eligibleCount = 0;
 
   for (let i = 0; i < entries.length; i++) {
     const line = entries[i];
-    if (!line.originalLyric) continue;
-    if (!META_LINE_RE.test(line.originalLyric.trim())) eligibleCount++;
     const startMs = Math.max(0, Math.round(line.time));
+    const nextEntry = entries[i + 1];
+    const rawSpan = nextEntry ? Math.max(0, Math.round(nextEntry.time) - startMs) : 0;
+
+    if (!line.originalLyric) {
+      builtLines.push({
+        time: startMs,
+        duration: rawSpan,
+        originalLyric: "",
+        isInterlude: true,
+      });
+      continue;
+    }
+
+    if (!META_LINE_RE.test(line.originalLyric.trim())) eligibleCount++;
     const maxEndMs = computeLineMaxEndMs(entries, i);
     const targetNorm = normLyricText(line.originalLyric);
 
@@ -352,22 +479,28 @@ export function synthesizeYrcFromLrc(lrcText, cachedItemsOrRecord) {
         matchedCount++;
         const lineStart = Math.max(0, Math.round(dynWords[0].time));
         let lineEnd = lineStart;
-        const chunks = [];
         for (let k = 0; k < dynWords.length; k++) {
-          const w = dynWords[k];
-          const wt = Math.max(0, Math.round(w.time));
-          const wd = Math.max(0, Math.round(w.duration));
+          const wt = Math.max(0, Math.round(dynWords[k].time));
+          const wd = Math.max(0, Math.round(dynWords[k].duration));
           if (wt + wd > lineEnd) lineEnd = wt + wd;
-          chunks.push(`(${wt},${wd},0)${w.word}`);
         }
-        const lineDur = Math.max(1, lineEnd - lineStart);
-        yrcLines.push(`[${lineStart},${lineDur}]${chunks.join("")}`);
+        builtLines.push({
+          time: lineStart,
+          duration: Math.max(1, lineEnd - lineStart),
+          originalLyric: line.originalLyric,
+          dynamicLyric: dynWords,
+        });
         continue;
       }
     }
 
     const fallbackDur = Math.max(200, maxEndMs - startMs);
-    yrcLines.push(`[${startMs},${fallbackDur}](${startMs},${fallbackDur},0)${line.originalLyric}`);
+    builtLines.push({
+      time: startMs,
+      duration: fallbackDur,
+      originalLyric: line.originalLyric,
+      fallbackSingle: true,
+    });
   }
 
   if (matchedCount === 0) return "";
@@ -378,6 +511,37 @@ export function synthesizeYrcFromLrc(lrcText, cachedItemsOrRecord) {
   ) {
     return "";
   }
+
+  const reconciled = reconcileBlankLinesAfterAlign(builtLines);
+  const yrcLines = [];
+  for (let i = 0; i < reconciled.lyrics.length; i++) {
+    const item = reconciled.lyrics[i];
+    if (isBlankOrInterludeLine(item)) {
+      const bt = Math.max(0, Math.round(item.time || 0));
+      const bd = Math.max(0, Math.round(item.duration || 0));
+      yrcLines.push(`[${bt},${bd}]`);
+      continue;
+    }
+    if (Array.isArray(item.dynamicLyric) && item.dynamicLyric.length > 0) {
+      const lineStart = Math.max(0, Math.round(item.dynamicLyric[0].time));
+      let lineEnd = lineStart;
+      const chunks = [];
+      for (let k = 0; k < item.dynamicLyric.length; k++) {
+        const w = item.dynamicLyric[k];
+        const wt = Math.max(0, Math.round(w.time));
+        const wd = Math.max(0, Math.round(w.duration));
+        if (wt + wd > lineEnd) lineEnd = wt + wd;
+        chunks.push(`(${wt},${wd},0)${w.word}`);
+      }
+      const lineDur = Math.max(1, lineEnd - lineStart);
+      yrcLines.push(`[${lineStart},${lineDur}]${chunks.join("")}`);
+    } else {
+      const st = Math.max(0, Math.round(item.time || 0));
+      const dur = Math.max(200, Math.round(item.duration || 200));
+      yrcLines.push(`[${st},${dur}](${st},${dur},0)${item.originalLyric}`);
+    }
+  }
+
   return yrcLines.join("\n");
 }
 

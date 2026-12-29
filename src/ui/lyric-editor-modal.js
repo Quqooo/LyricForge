@@ -252,6 +252,7 @@ export function openLyricEditorModal({
     modeBadge.set(st.unsynced ? "无时间轴" : "逐句时间轴", st.unsynced ? "muted" : "ok");
 
     const parts = [`原词 ${st.originalCount} 句`];
+    if (st.blankCount > 0) parts.push(`空行 ${st.blankCount} 处`);
     if (st.translatedCount > 0) parts.push(`译文 ${st.translatedCount} 句`);
     if (st.warningCount > 0) {
       parts.push(`格式提示 ${st.warningCount} 处`);
@@ -294,7 +295,7 @@ export function openLyricEditorModal({
     if (saving || closed) return;
     const raw = textarea.value;
     const parsed = parseEditedLyrics(raw);
-    if (!parsed.lines || parsed.lines.length === 0) {
+    if (!parsed.lines || parsed.stats.originalCount === 0) {
       errorEl.className = "lf-editor-error";
       showError("歌词内容不能为空，请至少保留一行有效原词");
       return;

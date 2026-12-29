@@ -19,6 +19,7 @@ import {
 } from "../src/sink/fetch-interceptor.js";
 import * as cache from "../src/core/cache.js";
 import * as parser from "../src/core/lyric-parser.js";
+import { createLyricSink } from "../src/sink/lyric-sink.js";
 
 function createDomEnv() {
   const docTarget = new EventTarget();
@@ -173,7 +174,7 @@ function createDomEnv() {
 }
 
 describe("lyric editor codec & syntax highlighter", () => {
-  it("round-trips synced lyrics with translations cleanly and omits romanization", () => {
+  it("round-trips synced lyrics with blank lines and translations cleanly and omits romanization", () => {
     const input = [
       { time: 500, originalLyric: "", isInterlude: true },
       {
@@ -182,6 +183,7 @@ describe("lyric editor codec & syntax highlighter", () => {
         translatedLyric: "折断我的双翼",
         romanLyric: "brei-king mai wings",
       },
+      { time: 15000, originalLyric: "", isInterlude: true },
       {
         time: 16800,
         originalLyric: "Falling into the abyss",
@@ -192,23 +194,29 @@ describe("lyric editor codec & syntax highlighter", () => {
     const serialized = serializeLyricsForEditor(input, false);
     assert.equal(
       serialized,
-      "[00:12.340]Breaking my wings in half\n[00:12.340]折断我的双翼\n[00:16.800]Falling into the abyss\n[00:16.800]坠入深渊之中"
+      "[00:00.500]\n[00:12.340]Breaking my wings in half\n[00:12.340]折断我的双翼\n[00:15.000]\n[00:16.800]Falling into the abyss\n[00:16.800]坠入深渊之中"
     );
 
     const parsed = parseEditedLyrics(serialized);
     assert.equal(parsed.unsynced, false);
-    assert.equal(parsed.lines.length, 2);
-    assert.equal(parsed.lines[0].time, 12340);
-    assert.equal(parsed.lines[0].originalLyric, "Breaking my wings in half");
-    assert.equal(parsed.lines[0].translatedLyric, "折断我的双翼");
-    assert.equal(parsed.lines[0].romanLyric, undefined);
-    assert.equal(parsed.lines[1].time, 16800);
-    assert.equal(parsed.lines[1].translatedLyric, "坠入深渊之中");
+    assert.equal(parsed.lines.length, 4);
+    assert.equal(parsed.stats.originalCount, 2);
+    assert.equal(parsed.stats.blankCount, 2);
+    assert.equal(parsed.lines[0].isInterlude, true);
+    assert.equal(parsed.lines[0].time, 500);
+    assert.equal(parsed.lines[1].time, 12340);
+    assert.equal(parsed.lines[1].originalLyric, "Breaking my wings in half");
+    assert.equal(parsed.lines[1].translatedLyric, "折断我的双翼");
+    assert.equal(parsed.lines[1].romanLyric, undefined);
+    assert.equal(parsed.lines[2].isInterlude, true);
+    assert.equal(parsed.lines[2].time, 15000);
+    assert.equal(parsed.lines[3].time, 16800);
+    assert.equal(parsed.lines[3].translatedLyric, "坠入深渊之中");
     assert.equal(parsed.warnings.length, 0);
 
     const docToks = tokenizeDocumentForHighlight(serialized);
     assert.deepEqual(
-      docToks[1].map((t) => t.type),
+      docToks[2].map((t) => t.type),
       ["time", "text-trans"]
     );
   });
@@ -246,7 +254,7 @@ describe("lyric editor codec & syntax highlighter", () => {
     );
   });
 
-  it("formats line-by-line LRC for embedded audio file tags without romanization", () => {
+  it("formats line-by-line LRC for embedded audio file tags preserving blank lines without romanization", () => {
     const lrc = formatLyricsForAudioTag(
       [
         { time: 12345, originalLyric: "Hello", translatedLyric: "你好", romanLyric: "he-lo" },
@@ -255,7 +263,152 @@ describe("lyric editor codec & syntax highlighter", () => {
       ],
       false
     );
-    assert.equal(lrc, "[00:12.34]Hello\n[00:12.34]你好\n[00:18.50]World");
+    assert.equal(lrc, "[00:12.34]Hello\n[00:12.34]你好\n[00:15.00]\n[00:18.50]World");
+  });
+});
+
+describe("blank-line preservation and alignment overlap reconciliation", () => {
+  it("preserves untouched blanks, shrinks partially occupied blanks, and removes fully occupied blanks", () => {
+    const lyrics = [
+      { time: 500, duration: 9500, originalLyric: "", isInterlude: true },
+      {
+        time: 10000,
+        duration: 4000,
+        originalLyric: "Line 1",
+        dynamicLyric: [{ word: "Line 1", time: 10000, duration: 3000 }], // ends 13000 <= 14000 (untouched)
+      },
+      { time: 14000, duration: 6000, originalLyric: "", isInterlude: true },
+      {
+        time: 20000,
+        duration: 4000,
+        originalLyric: "Line 2",
+        dynamicLyric: [{ word: "Line 2", time: 20000, duration: 6500 }], // ends 26500 in (24000, 30000) (partial)
+      },
+      { time: 24000, duration: 6000, originalLyric: "", isInterlude: true },
+      {
+        time: 30000,
+        duration: 4000,
+        originalLyric: "Line 3",
+        dynamicLyric: [{ word: "Line 3", time: 30000, duration: 10000 }], // ends 40000 >= 40000 (full)
+      },
+      { time: 34000, duration: 6000, originalLyric: "", isInterlude: true },
+      {
+        time: 40000,
+        duration: 3000,
+        originalLyric: "Line 4",
+        dynamicLyric: [{ word: "Line 4", time: 40000, duration: 2000 }],
+      },
+    ];
+
+    const res = parser.reconcileBlankLinesAfterAlign(lyrics);
+    assert.equal(res.changed, true);
+    assert.equal(res.structuralChanged, true);
+    // Leading blank + Line 1 + untouched blank + Line 2 + shrunk blank + Line 3 + Line 4 (Line 3's blank removed)
+    assert.equal(res.lyrics.length, 7);
+    assert.equal(res.lyrics[0].time, 500);
+    assert.equal(res.lyrics[2].time, 14000);
+    assert.equal(res.lyrics[2].duration, 6000);
+    assert.equal(res.lyrics[4].time, 26500);
+    assert.equal(res.lyrics[4].duration, 3500);
+    assert.equal(res.lyrics[3].duration, 6500);
+    assert.equal(res.lyrics[5].originalLyric, "Line 3");
+    assert.equal(res.lyrics[6].originalLyric, "Line 4");
+  });
+
+  it("synthesizeYrcFromLrc retains untouched blanks, shrinks partial overlaps, and drops fully occupied blanks", () => {
+    const lrc = [
+      "[00:10.00]Alpha",
+      "[00:14.00]",
+      "[00:20.00]Beta",
+      "[00:24.00]",
+      "[00:30.00]Gamma",
+      "[00:34.00]",
+      "[00:40.00]Delta",
+    ].join("\n");
+
+    const alignedRec = {
+      lines: {
+        "0": [{ w: "Alpha", t: 10000, d: 3000 }], // ends 13000 -> blank stays [14000,6000]
+        "2": [{ w: "Beta", t: 20000, d: 6500 }], // ends 26500 -> blank shrinks to [26500,3500]
+        "4": [{ w: "Gamma", t: 30000, d: 10000 }], // ends 40000 -> blank removed
+        "6": [{ w: "Delta", t: 40000, d: 2000 }],
+      },
+    };
+
+    const yrc = parser.synthesizeYrcFromLrc(lrc, alignedRec);
+    const yrcLines = yrc.split("\n");
+    assert.equal(yrcLines.length, 6);
+    assert.equal(yrcLines[1], "[14000,6000]");
+    assert.equal(yrcLines[3], "[26500,3500]");
+    assert.ok(yrcLines[4].includes("Gamma"));
+    assert.ok(yrcLines[5].includes("Delta"));
+  });
+
+  it("LyricSink.applyAlignedWords reconciles blank lines via RNPN.lyrics.replace when shrunk or removed", () => {
+    const prevDoc = globalThis.document;
+    const prevWin = globalThis.window;
+    const prevCur = globalThis.currentLyrics;
+    const target = new EventTarget();
+    globalThis.document = {
+      dispatchEvent: (e) => target.dispatchEvent(e),
+      addEventListener: (t, fn, o) => target.addEventListener(t, fn, o),
+      removeEventListener: (t, fn, o) => target.removeEventListener(t, fn, o),
+    };
+    globalThis.window = globalThis;
+
+    let replacedPayload = null;
+    const initialRows = [
+      { rowId: "r0", time: 10000, duration: 4000, originalLyric: "First" },
+      { rowId: "r1", time: 14000, duration: 6000, originalLyric: "", isInterlude: true },
+      { rowId: "r2", time: 20000, duration: 4000, originalLyric: "Second" },
+    ];
+    globalThis.currentLyrics = {
+      songId: "555",
+      hash: "555-orig",
+      unsynced: false,
+      lyrics: initialRows.map((r) => Object.assign({}, r)),
+    };
+    globalThis.RNPN = {
+      lyrics: {
+        snapshot: () => ({
+          songId: "555",
+          revision: 1,
+          structure: 1,
+          trackToken: "tok",
+          unsynced: false,
+          rows: initialRows,
+        }),
+        patch: () => ({ accepted: true }),
+        replace: (req) => {
+          replacedPayload = req;
+          globalThis.currentLyrics.lyrics = req.lyrics;
+          return { accepted: true };
+        },
+      },
+    };
+
+    try {
+      const sink = createLyricSink({
+        getConfig: () => ({ general: { streamGranularity: "line" } }),
+        getPlayingSongId: () => "555",
+      });
+      const alignedMap = new Map([
+        [0, [{ w: "First", t: 10000, d: 6000 }]], // ends 16000 -> shrinks blank [14000..20000] to [16000..20000]
+        [2, [{ w: "Second", t: 20000, d: 2000 }]],
+      ]);
+      const ok = sink.applyAlignedWords(globalThis.currentLyrics, alignedMap, { songId: "555" });
+      assert.equal(ok, true);
+      assert.ok(replacedPayload, "should call RNPN.lyrics.replace when blank line time is shrunk");
+      assert.equal(replacedPayload.lyrics.length, 3);
+      assert.equal(replacedPayload.lyrics[1].time, 16000);
+      assert.equal(replacedPayload.lyrics[1].duration, 4000);
+      sink.dispose();
+    } finally {
+      delete globalThis.RNPN;
+      globalThis.document = prevDoc;
+      globalThis.window = prevWin;
+      globalThis.currentLyrics = prevCur;
+    }
   });
 });
 
