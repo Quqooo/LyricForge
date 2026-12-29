@@ -973,11 +973,11 @@ if (typeof plugin !== "undefined" && typeof plugin.onLoad === "function") {
         const prevLrcHash = prevLyrics.length
           ? parser.computeLrcHash(prevLyrics, Boolean(cur?.unsynced))
           : "";
-        const preserveAligned =
-          !triggerAlign && Boolean(prevLrcHash && prevLrcHash === nextLrcHash);
+        const sameHash = Boolean(prevLrcHash && prevLrcHash === nextLrcHash);
+        const preserveAligned = !triggerAlign && sameHash;
+        const preserveRoman = !triggerRomanize && sameHash;
 
         const hadPrevTrans = prevLyrics.some((l) => Boolean(String(l?.translatedLyric || "").trim()));
-        const hadPrevRoman = prevLyrics.some((l) => Boolean(String(l?.romanLyric || "").trim()));
 
         const linesToPush = parsed.lines.map((line, idx) => {
           const item = Object.assign({}, line);
@@ -991,12 +991,19 @@ if (typeof plugin !== "undefined" && typeof plugin.onLoad === "function") {
             item.dynamicLyric = prevLyrics[idx].dynamicLyric;
             item.dynamicLyricTime = prevLyrics[idx].dynamicLyricTime;
           }
+          if (
+            preserveRoman &&
+            prevLyrics[idx] &&
+            String(prevLyrics[idx].romanLyric || "").trim() &&
+            String(prevLyrics[idx].originalLyric || "") === String(item.originalLyric || "")
+          ) {
+            item.romanLyric = prevLyrics[idx].romanLyric;
+          }
           return item;
         });
 
         const now = Date.now();
         const hasNewTrans = Object.keys(parsed.translatedLines).length > 0;
-        const hasNewRoman = Object.keys(parsed.romanizedLines).length > 0;
 
         await cache.updateSongCacheBranch(sid, (doc) => {
           const next = doc || { v: 2, songId: sid };
@@ -1029,23 +1036,8 @@ if (typeof plugin !== "undefined" && typeof plugin.onLoad === "function") {
             };
           }
 
-          if (hasNewRoman) {
-            next.romanized = {
-              lrcHash: nextLrcHash,
-              provider: "manual",
-              manual: true,
-              lines: parsed.romanizedLines,
-              savedAt: now,
-            };
-          } else if (hadPrevRoman || next.romanized) {
-            next.romanized = {
-              lrcHash: nextLrcHash,
-              provider: "manual",
-              manual: true,
-              cleared: true,
-              lines: {},
-              savedAt: now,
-            };
+          if (!preserveRoman) {
+            delete next.romanized;
           }
 
           if (!preserveAligned) {

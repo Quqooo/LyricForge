@@ -9,6 +9,7 @@ import {
   serializeLyricsForEditor,
   parseEditedLyrics,
   tokenizeLyricLineForHighlight,
+  tokenizeDocumentForHighlight,
 } from "../src/core/lyric-editor-codec.js";
 import { createTopbar } from "../src/ui/topbar.js";
 import {
@@ -172,7 +173,7 @@ function createDomEnv() {
 }
 
 describe("lyric editor codec & syntax highlighter", () => {
-  it("round-trips synced lyrics with translations and romanization cleanly", () => {
+  it("round-trips synced lyrics with translations cleanly and omits romanization", () => {
     const input = [
       { time: 500, originalLyric: "", isInterlude: true },
       {
@@ -191,7 +192,7 @@ describe("lyric editor codec & syntax highlighter", () => {
     const serialized = serializeLyricsForEditor(input, false);
     assert.equal(
       serialized,
-      "[00:12.340]Breaking my wings in half\n[00:12.340][译] 折断我的双翼\n[00:12.340][音] brei-king mai wings\n[00:16.800]Falling into the abyss\n[00:16.800][译] 坠入深渊之中"
+      "[00:12.340]Breaking my wings in half\n[00:12.340]折断我的双翼\n[00:16.800]Falling into the abyss\n[00:16.800]坠入深渊之中"
     );
 
     const parsed = parseEditedLyrics(serialized);
@@ -200,18 +201,24 @@ describe("lyric editor codec & syntax highlighter", () => {
     assert.equal(parsed.lines[0].time, 12340);
     assert.equal(parsed.lines[0].originalLyric, "Breaking my wings in half");
     assert.equal(parsed.lines[0].translatedLyric, "折断我的双翼");
-    assert.equal(parsed.lines[0].romanLyric, "brei-king mai wings");
+    assert.equal(parsed.lines[0].romanLyric, undefined);
     assert.equal(parsed.lines[1].time, 16800);
     assert.equal(parsed.lines[1].translatedLyric, "坠入深渊之中");
     assert.equal(parsed.warnings.length, 0);
+
+    const docToks = tokenizeDocumentForHighlight(serialized);
+    assert.deepEqual(
+      docToks[1].map((t) => t.type),
+      ["time", "text-trans"]
+    );
   });
 
-  it("allows manually re-aligning translation timestamps to another original line", () => {
+  it("allows manually re-aligning translation timestamps to another original line without [译]", () => {
     const edited = [
       "[00:10.000]First line",
       "[00:20.000]Second line",
-      "[00:10.000][译] 第一句译文（修正了时间戳）",
-      "[00:20.000][译] 第二句译文",
+      "[00:10.000]第一句译文（修正了时间戳）",
+      "[00:20.000]第二句译文",
     ].join("\n");
 
     const parsed = parseEditedLyrics(edited);
@@ -239,12 +246,12 @@ describe("lyric editor codec & syntax highlighter", () => {
     );
   });
 
-  it("formats line-by-line LRC for embedded audio file tags", () => {
+  it("formats line-by-line LRC for embedded audio file tags without romanization", () => {
     const lrc = formatLyricsForAudioTag(
       [
-        { time: 12345, originalLyric: "Hello", translatedLyric: "你好" },
+        { time: 12345, originalLyric: "Hello", translatedLyric: "你好", romanLyric: "he-lo" },
         { time: 15000, originalLyric: "", isInterlude: true },
-        { time: 18500, originalLyric: "World" },
+        { time: 18500, originalLyric: "World", romanLyric: "wa-ru-do" },
       ],
       false
     );
@@ -295,7 +302,7 @@ describe("topbar right-aligned buttons & lyric editor modal", () => {
           songId: "9001",
           title: "Test Track",
           artist: "Artist",
-          text: "[00:01.000]Hello\n[00:01.000][译] 你好",
+          text: "[00:01.000]Hello\n[00:01.000]你好",
         }),
         saveEditedLyrics: async (raw, opts) => {
           savedCall = { raw, opts };
@@ -330,9 +337,9 @@ describe("topbar right-aligned buttons & lyric editor modal", () => {
     const modal = dom.body.querySelector(".lf-lyric-editor-modal");
     assert.ok(modal, "lyric editor modal should mount on document.body");
 
-    // Verify syntax highlight tokens rendered
+    // Verify syntax highlight tokens rendered (no [译] tag, translation text tinted)
     assert.ok(modal.querySelectorAll(".lf-tok-time").length >= 2);
-    assert.equal(modal.querySelectorAll(".lf-tok-tag-trans").length, 1);
+    assert.equal(modal.querySelectorAll(".lf-tok-tag-trans").length, 0);
     assert.equal(modal.querySelectorAll(".lf-tok-text-trans").length, 1);
 
     // Verify 3 checkboxes with 对齐 default checked
@@ -344,7 +351,7 @@ describe("topbar right-aligned buttons & lyric editor modal", () => {
 
     // Edit text, check 翻译 too, click 保存
     const textarea = modal.querySelector(".lf-editor-input");
-    textarea.value = "[00:01.200]Hello Fixed\n[00:01.200][译] 你好修正";
+    textarea.value = "[00:01.200]Hello Fixed\n[00:01.200]你好修正";
     checks[0].checked = true;
 
     const saveBtn = modal
@@ -355,7 +362,7 @@ describe("topbar right-aligned buttons & lyric editor modal", () => {
     await new Promise((r) => setTimeout(r, 10));
 
     assert.ok(savedCall, "saveEditedLyrics should have been called");
-    assert.equal(savedCall.raw, "[00:01.200]Hello Fixed\n[00:01.200][译] 你好修正");
+    assert.equal(savedCall.raw, "[00:01.200]Hello Fixed\n[00:01.200]你好修正");
     assert.deepEqual(savedCall.opts, {
       triggerTranslate: true,
       triggerRomanize: false,

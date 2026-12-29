@@ -1005,7 +1005,7 @@ html.mspring-dark .lf-editor-stats.has-warn {
   font-size: 11.5px;
 }
 
-/* 双层叠放语法高亮编辑器（高亮 pre + 透明 textarea 严格同字体/同换行/同滚动条宽） */
+/* 双层叠放语法高亮编辑器（高亮 pre + 透明 textarea 强制同字体/整数行高/同滚动条宽，防全局主题覆盖错位） */
 .lf-editor-stage {
   position: relative;
   flex: 1;
@@ -1018,8 +1018,8 @@ html.mspring-dark .lf-editor-stage {
   background: rgba(18, 18, 28, 0.72);
 }
 
-.lf-editor-highlight,
-.lf-editor-input {
+.lf-modal-backdrop .lf-editor-stage .lf-editor-highlight,
+.lf-modal-backdrop .lf-editor-stage .lf-editor-input {
   position: absolute;
   top: 0;
   right: 0;
@@ -1027,46 +1027,64 @@ html.mspring-dark .lf-editor-stage {
   left: 0;
   width: 100%;
   height: 100%;
-  margin: 0;
-  padding: 14px 16px;
-  border: none;
+  margin: 0 !important;
+  padding: 14px 16px !important;
+  border: 0 !important;
   outline: none;
-  font-family: Consolas, "Cascadia Mono", "Sarasa Mono SC", "Microsoft YaHei UI", monospace;
-  font-size: 13px;
-  line-height: 1.68;
-  letter-spacing: 0;
-  tab-size: 2;
-  white-space: pre-wrap;
-  word-wrap: break-word;
-  overflow-wrap: break-word;
-  word-break: break-word;
-  overflow-y: scroll;
-  overflow-x: hidden;
+  box-sizing: border-box !important;
+  font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif !important;
+  font-size: 13px !important;
+  font-weight: 400 !important;
+  font-style: normal !important;
+  line-height: 24px !important;
+  font-variant-numeric: tabular-nums !important;
+  letter-spacing: 0 !important;
+  word-spacing: 0 !important;
+  font-kerning: none !important;
+  font-variant-ligatures: none !important;
+  tab-size: 2 !important;
+  white-space: pre-wrap !important;
+  word-wrap: break-word !important;
+  overflow-wrap: break-word !important;
+  word-break: break-word !important;
+  overflow-y: scroll !important;
+  overflow-x: hidden !important;
 }
 
-.lf-editor-highlight {
+.lf-modal-backdrop .lf-editor-stage .lf-editor-highlight {
   z-index: 1;
   pointer-events: none;
   color: #242632;
-  background: transparent;
+  background: transparent !important;
 }
 
-html.mspring-dark .lf-editor-highlight {
+html.mspring-dark .lf-modal-backdrop .lf-editor-stage .lf-editor-highlight {
   color: #ebedf5;
 }
 
-.lf-editor-code {
-  font-family: inherit;
-  font-size: inherit;
-  line-height: inherit;
+.lf-modal-backdrop .lf-editor-stage .lf-editor-code {
+  display: inline;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  font-family: inherit !important;
+  font-size: inherit !important;
+  font-weight: inherit !important;
+  font-style: inherit !important;
+  line-height: inherit !important;
+  letter-spacing: inherit !important;
+  word-spacing: inherit !important;
+  font-kerning: inherit !important;
+  font-variant-ligatures: inherit !important;
 }
 
-.lf-editor-input {
+.lf-modal-backdrop .lf-editor-stage .lf-editor-input {
   z-index: 2;
-  color: transparent;
-  background: transparent;
-  caret-color: var(--ms-accent, #e88cb8);
-  resize: none;
+  color: transparent !important;
+  -webkit-text-fill-color: transparent;
+  background: transparent !important;
+  caret-color: var(--ms-accent, #e88cb8) !important;
+  resize: none !important;
 }
 
 .lf-editor-input::selection {
@@ -1130,7 +1148,6 @@ html.mspring-dark .lf-tok-time-invalid {
   color: #1f8a52;
   background: rgba(56, 178, 114, 0.16);
   border-radius: 4px;
-  font-weight: 600;
 }
 
 .lf-tok-text-trans {
@@ -1150,7 +1167,6 @@ html.mspring-dark .lf-tok-text-trans {
   color: #b86e0c;
   background: rgba(235, 160, 48, 0.18);
   border-radius: 4px;
-  font-weight: 600;
 }
 
 .lf-tok-text-roman {
@@ -1176,7 +1192,6 @@ html.mspring-dark .lf-tok-meta {
 
 .lf-tok-comment {
   color: #7b8094;
-  font-style: italic;
 }
 
 html.mspring-dark .lf-tok-comment {

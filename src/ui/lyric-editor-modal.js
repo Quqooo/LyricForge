@@ -3,7 +3,7 @@
 import { createBadge, createButton } from "./components.js";
 import {
   parseEditedLyrics,
-  tokenizeLyricLineForHighlight,
+  tokenizeDocumentForHighlight,
 } from "../core/lyric-editor-codec.js";
 
 function appendTextNodeSafe(parent, text) {
@@ -19,14 +19,15 @@ function appendTextNodeSafe(parent, text) {
 
 function renderHighlightedCode(codeEl, rawText) {
   codeEl.textContent = "";
-  const lines = String(rawText ?? "").split("\n");
+  const text = String(rawText ?? "");
+  const docTokens = tokenizeDocumentForHighlight(text);
   const frag =
     typeof document !== "undefined" && typeof document.createDocumentFragment === "function"
       ? document.createDocumentFragment()
       : codeEl;
 
-  for (let i = 0; i < lines.length; i++) {
-    const tokens = tokenizeLyricLineForHighlight(lines[i]);
+  for (let i = 0; i < docTokens.length; i++) {
+    const tokens = docTokens[i];
     for (let j = 0; j < tokens.length; j++) {
       const tok = tokens[j];
       if (!tok.text) continue;
@@ -39,8 +40,14 @@ function renderHighlightedCode(codeEl, rawText) {
         frag.appendChild(span);
       }
     }
-    // 末尾补换行符，保证高亮层与 textarea 在空尾行处滚动高度完全一致
-    appendTextNodeSafe(frag, "\n");
+    if (i < docTokens.length - 1) {
+      appendTextNodeSafe(frag, "\n");
+    }
+  }
+
+  // 仅当末尾以换行结尾时补一个空格，使空尾行高度与 textarea 严格一致且不额外多出一行
+  if (text.endsWith("\n")) {
+    appendTextNodeSafe(frag, " ");
   }
 
   if (frag !== codeEl) {
@@ -141,7 +148,7 @@ export function openLyricEditorModal({
 
   const legendEl = document.createElement("div");
   legendEl.className = "lf-editor-legend";
-  legendEl.textContent = "语法：[mm:ss.xxx] 原文，[mm:ss.xxx][译] 译文，[mm:ss.xxx][音] 音译";
+  legendEl.textContent = "语法：[mm:ss.xxx] 原文，同时间戳第二行自动识别为译文";
 
   metaBar.appendChild(statsEl);
   metaBar.appendChild(legendEl);
@@ -167,6 +174,22 @@ export function openLyricEditorModal({
 
   stage.appendChild(highlightPre);
   stage.appendChild(textarea);
+
+  // 通过内联 !important 锁定 pre/code/textarea 完全一致的字体与行高，防止主题全局字体规则覆盖导致选区与文字错位
+  const lockedEditorFont = '"Microsoft YaHei UI", "Segoe UI", sans-serif';
+  const lockedNodes = [highlightPre, highlightCode, textarea];
+  for (let i = 0; i < lockedNodes.length; i++) {
+    const st = lockedNodes[i].style;
+    if (st && typeof st.setProperty === "function") {
+      st.setProperty("font-family", lockedEditorFont, "important");
+      st.setProperty("font-size", "13px", "important");
+      st.setProperty("font-weight", "400", "important");
+      st.setProperty("font-style", "normal", "important");
+      st.setProperty("line-height", "24px", "important");
+      st.setProperty("font-variant-numeric", "tabular-nums", "important");
+      st.setProperty("letter-spacing", "0", "important");
+    }
+  }
 
   // ── 告警 / 错误提示栏 ───────────────────────────────────────────────────────
   const errorEl = document.createElement("div");
@@ -215,7 +238,6 @@ export function openLyricEditorModal({
 
     const parts = [`原词 ${st.originalCount} 句`];
     if (st.translatedCount > 0) parts.push(`译文 ${st.translatedCount} 句`);
-    if (st.romanizedCount > 0) parts.push(`音译 ${st.romanizedCount} 句`);
     if (st.warningCount > 0) {
       parts.push(`格式提示 ${st.warningCount} 处`);
       statsEl.className = "lf-editor-stats has-warn";

@@ -69,7 +69,9 @@ export function formatLyricsForAudioTag(lyrics, unsynced = false) {
 }
 
 /**
- * 将当前显示的歌词数组序列化为编辑器可编辑文本（含逐句时间戳、译文与音译）
+ * 将当前显示的歌词数组序列化为编辑器可编辑文本（含逐句时间戳与译文，不包含音译）
+ * - 有时间轴：采用标准同时间戳双行 LRC（无需 [译] 前缀，同时间戳第二行自动识别并染色为译文）
+ * - 无时间轴：译文保留 [译] 标记以区分原文与译文
  */
 export function serializeLyricsForEditor(lyrics, unsynced = false) {
   if (!Array.isArray(lyrics) || lyrics.length === 0) return "";
@@ -80,17 +82,14 @@ export function serializeLyricsForEditor(lyrics, unsynced = false) {
     const orig = String(line.originalLyric || "").replace(/[\r\n]+/g, " ").trim();
     if (!orig) continue;
     const trans = String(line.translatedLyric || "").replace(/[\r\n]+/g, " ").trim();
-    const roman = String(line.romanLyric || "").replace(/[\r\n]+/g, " ").trim();
 
     if (unsynced || line.unsynced) {
       out.push(orig);
       if (trans) out.push(`[译] ${trans}`);
-      if (roman) out.push(`[音] ${roman}`);
     } else {
       const ts = formatEditorTimestamp(line.time, { centiseconds: false });
       out.push(`${ts}${orig}`);
-      if (trans) out.push(`${ts}[译] ${trans}`);
-      if (roman) out.push(`${ts}[音] ${roman}`);
+      if (trans) out.push(`${ts}${trans}`);
     }
   }
   return out.join("\n");
@@ -107,6 +106,7 @@ export function parseEditedLyrics(rawText) {
   const transEntries = [];
   const romanEntries = [];
   const warnings = [];
+  const seenOrigTimeCounts = new Map();
   let hasAnyTimestamp = false;
   let lastOrigOrder = -1;
 
@@ -179,13 +179,28 @@ export function parseEditedLyrics(rawText) {
       if (times.length > 0) {
         hasAnyTimestamp = true;
         for (let t = 0; t < times.length; t++) {
-          lastOrigOrder = origEntries.length;
-          origEntries.push({
-            order: lastOrigOrder,
-            time: times[t],
-            hasTime: true,
-            originalLyric: rest,
-          });
+          const tsVal = times[t];
+          const seenCount = seenOrigTimeCounts.get(tsVal) || 0;
+          if (seenCount === 1) {
+            // 同时间戳第二行自动识别为译文（标准双语 LRC）
+            seenOrigTimeCounts.set(tsVal, 2);
+            transEntries.push({
+              time: tsVal,
+              hasTime: true,
+              prevOrigOrder: lastOrigOrder,
+              text: rest,
+              lineNumber: lineNum,
+            });
+          } else {
+            seenOrigTimeCounts.set(tsVal, seenCount + 1);
+            lastOrigOrder = origEntries.length;
+            origEntries.push({
+              order: lastOrigOrder,
+              time: tsVal,
+              hasTime: true,
+              originalLyric: rest,
+            });
+          }
         }
       } else {
         lastOrigOrder = origEntries.length;
@@ -397,8 +412,10 @@ export function parseEditedLyrics(rawText) {
 
 /**
  * 单行语法高亮分词（用于透明 textarea + 高亮 pre 叠层渲染）
+ * @param {string} line
+ * @param {{ roleHint?: "" | "trans" | "roman" }} [opts]
  */
-export function tokenizeLyricLineForHighlight(line) {
+export function tokenizeLyricLineForHighlight(line, { roleHint = "" } = {}) {
   const raw = String(line ?? "");
   if (!raw) return [];
 
@@ -465,8 +482,79 @@ export function tokenizeLyricLineForHighlight(line) {
   }
 
   if (rest) {
-    const isMeta = META_LINE_RE.test(rest.trim()) || isLyricMetadata(rest.trim());
-    tokens.push({ type: isMeta ? "meta" : "text", text: rest });
+    if (roleHint === "trans") {
+      tokens.push({ type: "text-trans", text: rest });
+    } else if (roleHint === "roman") {
+      tokens.push({ type: "text-roman", text: rest });
+    } else {
+      const isMeta = META_LINE_RE.test(rest.trim()) || isLyricMetadata(rest.trim());
+      tokens.push({ type: isMeta ? "meta" : "text", text: rest });
+    }
   }
   return tokens;
+}
+
+/**
+ * 整篇文档感知的语法高亮分词（自动将同时间戳第二行识别为译文并染色）
+ */
+export function tokenizeDocumentForHighlight(rawText) {
+  const lines = String(rawText ?? "").split("\n");
+  const seenTimeCounts = new Map();
+  const out = new Array(lines.length);
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    let roleHint = "";
+
+    if (
+      trimmed &&
+      !trimmed.startsWith("#") &&
+      !trimmed.startsWith("//") &&
+      !LRC_HEADER_TAG_RE.test(trimmed)
+    ) {
+      let rest = trimmed;
+      const times = [];
+      while (rest.startsWith("[")) {
+        const tm = rest.match(TIME_TOKEN_RE);
+        if (tm) {
+          const ms = parseTimestampMatch(tm[1], tm[2], tm[3]);
+          if (ms >= 0) times.push(ms);
+          rest = rest.slice(tm[0].length);
+          continue;
+        }
+        if (TRANS_TAG_RE.test(rest) || ROMAN_TAG_RE.test(rest)) break;
+        const sm = rest.match(SUSPECT_TIME_RE);
+        if (sm && !LRC_HEADER_TAG_RE.test(sm[0])) {
+          rest = rest.slice(sm[0].length);
+          continue;
+        }
+        break;
+      }
+      rest = rest.trim();
+
+      if (times.length > 0 && rest && !TRANS_TAG_RE.test(rest) && !ROMAN_TAG_RE.test(rest)) {
+        let allSecond = true;
+        for (let t = 0; t < times.length; t++) {
+          const c = seenTimeCounts.get(times[t]) || 0;
+          if (c !== 1) allSecond = false;
+        }
+        if (allSecond) {
+          roleHint = "trans";
+          for (let t = 0; t < times.length; t++) {
+            seenTimeCounts.set(times[t], 2);
+          }
+        } else {
+          for (let t = 0; t < times.length; t++) {
+            const c = seenTimeCounts.get(times[t]) || 0;
+            seenTimeCounts.set(times[t], c + 1);
+          }
+        }
+      }
+    }
+
+    out[i] = tokenizeLyricLineForHighlight(line, { roleHint });
+  }
+
+  return out;
 }
