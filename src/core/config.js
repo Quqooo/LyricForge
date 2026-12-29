@@ -7,7 +7,7 @@ export const DEFAULT_CONFIG = {
   v: 2,
   general: {
     enabled: true, // 插件总开关：false 时停用自动流水线、fetch 注入与手动操作
-    streamGranularity: "line", // "line" | "char"（逐字流式仅适配 RNPN-Native；其余宿主自动按逐句更新）
+    streamGranularity: "char", // "line" | "char"（逐字流式仅适配 RNPN-Native；其余宿主自动按逐句更新）
   },
   cache: {
     maxLyricCount: 500, // 歌词单曲分片缓存上限（0 表示无限制）
@@ -19,16 +19,16 @@ export const DEFAULT_CONFIG = {
   },
   generate: {
     auto: false,                  // 无歌词且非纯音乐时自动生成（默认关闭）
-    route: "cloud_audio",         // "cloud_audio" | "local_asr" | "cloud_asr"
+    route: "cloud_asr",           // "cloud_audio" | "local_asr" | "cloud_asr"
     useVocalSep: false,           // 作用于原生音频LLM / 本地ASR / 云端ASR 的可选 NVS 去伴奏前处理
     nvsModel: "nvs-m-v1",         // "nvs-m-v1" | "nvs-p-v5"（兼容别名 "nvs-p-v1"）
     nvsMirror: "github",          // "github" | "ghproxy"
-    localAsrModel: "sense_voice", // "sense_voice" | "qwen3_asr"
+    localAsrModel: "qwen3_asr",   // "sense_voice" | "qwen3_asr"
     localAsrLang: "auto",         // "auto" | "zh" | "en" | "ja" | "yue" | "ko"
     qwenAsrMirror: "hf_mirror",   // "hf_mirror" | "huggingface"
     vadMirror: "ghproxy",         // "github" | "ghproxy"
     vadThreshold: 0.45,           // [0.10, 0.90] Silero VAD 语音判定阈值
-    localAsrPolish: false,        // 本地/云端 ASR 识别后是否使用文本 LLM 轻量润色分行与纠错（复用翻译端点）
+    localAsrPolish: true,         // 本地/云端 ASR 识别后是否使用文本 LLM 轻量润色分行与纠错（复用翻译端点）
     polishPrompt: "",             // 空字符串时回退 DEFAULT_PROMPTS.polish
     audioSampleRate: 16000,
     audioBitrateKbps: 40,         // 32 | 40 | 48
@@ -36,8 +36,8 @@ export const DEFAULT_CONFIG = {
       protocol: "gemini",         // "openai-chat" | "openai-responses" | "gemini" | "anthropic"
       baseUrl: "https://generativelanguage.googleapis.com",
       apiKey: "",
-      model: "gemini-2.5-flash",
-      thinkingLevel: "off",       // "off" | "low" | "medium" | "high" | "auto"
+      model: "gemini-4-neno",
+      thinkingLevel: "low",       // "off" | "low" | "medium" | "high" | "auto"
     },
     cloudAsr: {
       protocol: "openai-audio",   // "openai-audio" | "deepgram" | "elevenlabs"
@@ -50,13 +50,13 @@ export const DEFAULT_CONFIG = {
     prompt: "",                   // 空字符串时由 prompts.js 提供默认可编辑模板
   },
   translate: {
-    autoTranslate: true,      // 正向判定为外语且无官译时自动翻译
+    autoTranslate: false,     // 正向判定为外语且无官译时自动翻译
     autoRomanize: false,      // 正向判定为外语且无官音译时自动音译
     foreignLineThreshold: 2,  // 正向外语判定最少非中文外语行数（>= 1）
     attachAudio: false,       // 翻译/音译附带原生音频辅助（默认关闭，不支持自动回退纯文本）
-    streamGranularity: "line",// "line" | "char"
+    streamGranularity: "char",// "line" | "char"
     endpoint: {
-      protocol: "openai-chat",
+      protocol: "openai-responses",
       baseUrl: "https://api.openai.com/v1",
       apiKey: "",
       model: "gpt-4o-mini",

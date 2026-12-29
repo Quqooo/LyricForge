@@ -328,11 +328,11 @@ describe("M3: core/config + core/models", () => {
   it("exposes M3 config defaults, clamps vadThreshold [0.1, 0.9], and normalizes nvsModel aliases", async () => {
     const cfg = await loadConfig();
     assert.equal(cfg.general.enabled, true);
-    assert.equal(cfg.generate.route, "cloud_audio");
+    assert.equal(cfg.generate.route, "cloud_asr");
     assert.equal(cfg.generate.useVocalSep, false);
     assert.equal(cfg.generate.nvsModel, "nvs-m-v1");
     assert.equal(cfg.generate.nvsMirror, "github");
-    assert.equal(cfg.generate.localAsrModel, "sense_voice");
+    assert.equal(cfg.generate.localAsrModel, "qwen3_asr");
     assert.equal(cfg.generate.localAsrLang, "auto");
     assert.equal(cfg.generate.qwenAsrMirror, "hf_mirror");
     assert.equal(cfg.generate.vadMirror, "ghproxy");

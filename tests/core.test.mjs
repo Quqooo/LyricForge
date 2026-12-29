@@ -166,11 +166,11 @@ describe("core/config", () => {
     assert.equal(cfg.proxy.mode, "system");
     assert.equal(cfg.generate.auto, false);
     assert.equal(cfg.generate.endpoint.protocol, "gemini");
-    assert.equal(cfg.translate.autoTranslate, true);
+    assert.equal(cfg.translate.autoTranslate, false);
     assert.equal(cfg.translate.autoRomanize, false);
     assert.equal(cfg.translate.foreignLineThreshold, 2);
     assert.equal(cfg.translate.attachAudio, false);
-    assert.equal(cfg.translate.streamGranularity, "line");
+    assert.equal(cfg.translate.streamGranularity, "char");
     assert.equal(cfg.translate.romanizeIndependent, false);
     assert.equal(cfg.align.modelType, "nla_v3");
     assert.equal(cfg.align.enabled, true);

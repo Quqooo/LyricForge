@@ -215,8 +215,8 @@ describe("configurable lyric & vocal cache limits (including unlimited=0)", () =
     fs.rmSync(tempRoot, { recursive: true, force: true });
   });
 
-  it("defaults thinkingLevel to 'off' and cache limits to 500/30, and honors custom finite vs unlimited(0) pruning", async () => {
-    assert.equal(DEFAULT_CONFIG.generate.endpoint.thinkingLevel, "off");
+  it("defaults thinkingLevel and cache limits to 500/30, and honors custom finite vs unlimited(0) pruning", async () => {
+    assert.equal(DEFAULT_CONFIG.generate.endpoint.thinkingLevel, "low");
     assert.equal(DEFAULT_CONFIG.translate.endpoint.thinkingLevel, "off");
     assert.equal(DEFAULT_CONFIG.translate.romanizeEndpoint.thinkingLevel, "off");
     assert.equal(DEFAULT_CONFIG.cache.maxLyricCount, 500);
