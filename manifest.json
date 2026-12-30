@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "name": "LyricForge",
   "slug": "LyricForge",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "author": "Quqooo",
   "description": "面向网易云音乐 3.x 的歌词生成、逐字对齐、智能翻译与音译一体化插件",
   "ncm3-compatible": true,

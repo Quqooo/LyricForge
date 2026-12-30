@@ -48,7 +48,7 @@ export function createSettingsPanel(ctx) {
   h2.textContent = "LyricForge";
   const ver = document.createElement("span");
   ver.className = "lf-version";
-  ver.textContent = `v${resolvePublicApi()?.version || "0.1.0"} · 歌词生成 · 翻译 · 逐字对齐`;
+  ver.textContent = `v${resolvePublicApi()?.version || "1.0.0"} · 歌词生成 · 翻译 · 逐字对齐`;
   titleWrap.appendChild(h2);
   titleWrap.appendChild(ver);
 
@@ -144,7 +144,7 @@ export function createSettingsPanel(ctx) {
   }
 
   function refreshAll() {
-    ver.textContent = `v${resolvePublicApi()?.version || "0.1.0"} · 歌词生成 · 翻译 · 逐字对齐`;
+    ver.textContent = `v${resolvePublicApi()?.version || "1.0.0"} · 歌词生成 · 翻译 · 逐字对齐`;
     syncNativeBadge();
     topbar.refresh();
     const activeView = tabViews[rememberedTab];
