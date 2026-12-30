@@ -16,6 +16,23 @@ const TABS = [
   { id: "general", label: "通用" },
 ];
 
+const REPO_URL = "https://github.com/Quqooo/LyricForge";
+const ISSUES_URL = "https://github.com/Quqooo/LyricForge/issues";
+
+function openExternalUrl(url) {
+  try {
+    if (typeof betterncm !== "undefined" && typeof betterncm?.ncm?.openUrl === "function") {
+      betterncm.ncm.openUrl(url);
+      return;
+    }
+  } catch {}
+  try {
+    if (typeof window !== "undefined" && typeof window.open === "function") {
+      window.open(url, "_blank");
+    }
+  } catch {}
+}
+
 export function createSettingsPanel(ctx) {
   const {
     getConfig,
@@ -52,9 +69,29 @@ export function createSettingsPanel(ctx) {
   titleWrap.appendChild(h2);
   titleWrap.appendChild(ver);
 
+  const headerRight = document.createElement("div");
+  headerRight.className = "lf-header-right";
+
+  const makeHeaderLink = (label, url, title) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "lf-header-link";
+    btn.textContent = label;
+    btn.title = title;
+    btn.addEventListener("click", () => openExternalUrl(url));
+    return btn;
+  };
+
+  const repoLink = makeHeaderLink("开源仓库", REPO_URL, "打开 GitHub 源码仓库");
+  const issuesLink = makeHeaderLink("问题反馈", ISSUES_URL, "在 GitHub Issues 反馈问题或建议");
   const nativeBadge = createBadge("检测原生组件…", "muted");
+
+  headerRight.appendChild(repoLink);
+  headerRight.appendChild(issuesLink);
+  headerRight.appendChild(nativeBadge.el);
+
   header.appendChild(titleWrap);
-  header.appendChild(nativeBadge.el);
+  header.appendChild(headerRight);
   panel.appendChild(header);
 
   // ── 顶部当前歌曲快捷操作栏 ───────────────────────────────────────────────────

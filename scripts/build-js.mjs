@@ -54,4 +54,9 @@ for (const file of ["manifest.json", "style.css", "LICENSE", "THIRD_PARTY_NOTICE
   }
 }
 
+const coverSrc = path.join(rootDir, "assets", "cover.jpg");
+if (fs.existsSync(coverSrc)) {
+  fs.copyFileSync(coverSrc, path.join(distDir, "cover.jpg"));
+}
+
 console.log("[LyricForge] JS 打包与静态资源复制完成 -> dist/");

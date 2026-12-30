@@ -30,6 +30,7 @@ $required = @(
   'main.js',
   'style.css',
   'lyricforge_native.dll',
+  'cover.jpg',
   'LICENSE',
   'THIRD_PARTY_NOTICES.md'
 )

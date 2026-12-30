@@ -68,6 +68,39 @@ jobs:
             LICENSE
             THIRD_PARTY_NOTICES.md
 
+      - name: Publish clean runtime dist branch (for BetterNCM PluginMarket)
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag != '' && inputs.tag || github.ref_name }}
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'lyricforge-dist-branch'
+          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+
+          $runtimeFiles = @(
+            'manifest.json',
+            'main.js',
+            'style.css',
+            'lyricforge_native.dll',
+            'cover.jpg',
+            'LICENSE',
+            'THIRD_PARTY_NOTICES.md'
+          )
+          foreach ($f in $runtimeFiles) {
+            Copy-Item -LiteralPath (Join-Path 'dist' $f) -Destination (Join-Path $stage $f) -Force
+          }
+
+          Push-Location $stage
+          git init -b dist
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add .
+          git commit -m "chore(dist): publish LyricForge $env:RELEASE_TAG runtime bundle"
+          git remote add origin "https://x-access-token:${env:GITHUB_TOKEN}@github.com/${env:GITHUB_REPOSITORY}.git"
+          git push --force origin dist
+          Pop-Location
+
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
         uses: softprops/action-gh-release@v2
