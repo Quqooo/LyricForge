@@ -175,8 +175,10 @@ export function createTopbar({ publicApi = null, getPublicApi = null, getConfig 
     () => invokeAction((api) => api?.actions?.cancel?.()),
     { variant: "danger" }
   );
-  const btnClearCache = createButton("清除缓存", () =>
-    invokeAction((api) => api?.actions?.clearCurrentSongCache?.())
+  const btnClearCache = createButton(
+    "清除缓存",
+    () => invokeAction((api) => api?.actions?.clearCurrentSongCache?.()),
+    { variant: "danger" }
   );
 
   const rightActionsEl = document.createElement("div");
