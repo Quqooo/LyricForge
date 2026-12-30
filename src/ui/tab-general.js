@@ -237,7 +237,7 @@ export function createGeneralTab({
 
   const rowFormatInfo = createRow(
     "支持的音频格式",
-    "支持 FLAC / MP3 / WAV / AAC / OGG、本地曲库及网易云 .ncm / .uc 缓存"
+    "支持 FLAC / MP3 / WAV / AAC / OGG、本地曲库及网易云 .ncm / .uc 缓存（仅在内存中解密解码，明文音频不落盘）"
   );
 
   const initGranularity =
