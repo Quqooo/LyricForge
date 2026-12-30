@@ -739,6 +739,7 @@ export function createGenerateTab({
         } else {
           nativeBridge?.nativeCall?.("lyricforge.unload");
         }
+        events?.emit?.("models-changed");
         setTimeout(refreshStatus, 180);
       },
       { variant: "danger", small: true }

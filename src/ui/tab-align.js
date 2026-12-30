@@ -220,6 +220,7 @@ export function createAlignTab({
       } else {
         models?.deleteModelFiles?.(latestCfg);
       }
+      events?.emit?.("models-changed");
       setTimeout(refreshStatus, 180);
     },
     { variant: "danger" }

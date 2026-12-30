@@ -19,7 +19,7 @@ import {
   clearSongMetaFlagsForTest,
 } from "../src/sink/fetch-interceptor.js";
 import { installPublicApi } from "../src/sink/public-api.js";
-import { getAmllPublicState } from "../src/index.js";
+import { getAmllPublicState, getCapabilitiesPublicState } from "../src/index.js";
 
 const SAMPLE_TTML = `<?xml version="1.0" encoding="utf-8"?>
 <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
@@ -306,5 +306,126 @@ describe("AMLL defaults & fetch-interceptor priority matrix", () => {
     assert.equal(api.isAmllEnabled(), false);
     assert.equal(api.getAmllState().configured, true);
     assert.equal(api.getAmllState().pluginEnabled, false);
+  });
+
+  it("exposes sanitized window.LyricForge.isEnabled() and getCapabilities() without leaking secrets", () => {
+    const cfg = {
+      general: { enabled: true, streamGranularity: "char" },
+      amll: {
+        enabled: true,
+        preferOverAlign: true,
+        priority: "official",
+        bgVocalMode: "separate",
+        customUrlTemplate: "https://secret.example/{id}.ttml",
+      },
+      align: { enabled: true, modelType: "nla_v3" },
+      generate: {
+        auto: true,
+        route: "cloud_asr",
+        localAsrModel: "qwen3_asr",
+        cloudAsr: {
+          protocol: "openai-audio",
+          baseUrl: "https://api.openai.com/v1",
+          apiKey: "sk-secret-asr-key",
+          model: "whisper-1",
+        },
+        endpoint: {
+          protocol: "gemini",
+          baseUrl: "https://generativelanguage.googleapis.com",
+          apiKey: "sk-secret-gen-key",
+          model: "gemini-2.5-flash",
+        },
+      },
+      translate: {
+        autoTranslate: true,
+        autoRomanize: false,
+        romanizeIndependent: true,
+        endpoint: {
+          protocol: "openai-responses",
+          baseUrl: "https://api.openai.com/v1",
+          apiKey: "sk-secret-trans-key",
+          model: "gpt-4o-mini",
+        },
+        romanizeEndpoint: {
+          protocol: "openai-chat",
+          baseUrl: "https://api.openai.com/v1",
+          apiKey: "",
+          model: "gpt-4o-mini",
+        },
+      },
+    };
+    const nativeStatus = {
+      modelType: "nla_v3",
+      modelReady: true,
+      models: {
+        nla_v3: { ready: true },
+        qwen3_asr: { ready: false },
+      },
+    };
+
+    globalThis.window = {};
+    const api = installPublicApi({
+      getState: () => ({
+        enabled: cfg.general.enabled,
+        capabilities: getCapabilitiesPublicState(cfg, nativeStatus),
+      }),
+      getAmllState: () => getAmllPublicState(cfg),
+      getCapabilities: () => getCapabilitiesPublicState(cfg, nativeStatus),
+    });
+
+    assert.equal(api.isEnabled(), true);
+    const caps = api.getCapabilities();
+    assert.equal(caps.enabled, true);
+    assert.equal(caps.streamGranularity, "char");
+    assert.equal(caps.amll.enabled, true);
+    assert.equal(caps.amll.bgVocalMode, "separate");
+    assert.deepEqual(caps.align, {
+      enabled: true,
+      configured: true,
+      modelType: "nla_v3",
+      ready: true,
+    });
+    assert.deepEqual(caps.generate, {
+      auto: true,
+      autoConfigured: true,
+      route: "cloud_asr",
+      ready: true,
+    });
+    assert.deepEqual(caps.translate, {
+      autoTranslate: true,
+      autoTranslateConfigured: true,
+      autoRomanize: false,
+      autoRomanizeConfigured: false,
+      translateReady: true,
+      romanizeReady: false,
+    });
+    assert.equal(caps.canGenerate, true);
+    assert.equal(caps.canTranslate, true);
+    assert.equal(caps.canRomanize, false);
+    assert.equal(caps.canAlign, true);
+
+    // Ensure no API keys, URLs, or custom templates leak into the public snapshot
+    const serialized = JSON.stringify(caps);
+    assert.equal(serialized.includes("sk-secret"), false);
+    assert.equal(serialized.includes("secret.example"), false);
+    assert.equal(serialized.includes("api.openai.com"), false);
+
+    // Switching generate route to local_asr reflects qwen3_asr readiness (false)
+    cfg.generate.route = "local_asr";
+    assert.equal(api.getCapabilities().canGenerate, false);
+    nativeStatus.models.qwen3_asr.ready = true;
+    assert.equal(api.getCapabilities().canGenerate, true);
+
+    // Master switch off disables all effective flags while keeping configured values
+    cfg.general.enabled = false;
+    const disabledCaps = api.getCapabilities();
+    assert.equal(api.isEnabled(), false);
+    assert.equal(disabledCaps.canGenerate, false);
+    assert.equal(disabledCaps.canTranslate, false);
+    assert.equal(disabledCaps.canAlign, false);
+    assert.equal(disabledCaps.align.enabled, false);
+    assert.equal(disabledCaps.align.configured, true);
+    assert.equal(disabledCaps.generate.auto, false);
+    assert.equal(disabledCaps.generate.autoConfigured, true);
   });
 });

@@ -25,8 +25,9 @@ import {
 } from "./sink/fetch-interceptor.js";
 import { createLyricSink } from "./sink/lyric-sink.js";
 import { installPublicApi } from "./sink/public-api.js";
-import { createTranslator } from "./llm/translator.js";
+import { createTranslator, isEndpointReady } from "./llm/translator.js";
 import { createGenerator } from "./llm/generator.js";
+import { isCloudAsrEndpointReady } from "./llm/cloud-asr.js";
 import { createAlignController } from "./align/index.js";
 import {
   createAmllClient,
@@ -72,6 +73,117 @@ export function getAmllPublicState(cfg = getConfig()) {
     priority: amllCfg.priority === "amll" ? "amll" : "official",
     bgVocalMode: String(amllCfg.bgVocalMode || "ignore"),
   };
+}
+
+function readNativeStatusSafe() {
+  try {
+    if (!nativeBridge.isNativeAvailable() && !nativeBridge.checkNativeAvailable()) {
+      return null;
+    }
+    return nativeBridge.nativeCallJson("lyricforge.status");
+  } catch {
+    return null;
+  }
+}
+
+export function getCapabilitiesPublicState(cfg = getConfig(), nativeStatusOverride = undefined) {
+  const pluginEnabled = isPluginEnabled(cfg);
+  const st = nativeStatusOverride !== undefined ? nativeStatusOverride : readNativeStatusSafe();
+  const streamGranularity =
+    (cfg?.general?.streamGranularity || cfg?.translate?.streamGranularity) === "char"
+      ? "char"
+      : "line";
+
+  const amll = getAmllPublicState(cfg);
+
+  const alignConfigured = cfg?.align?.enabled !== false;
+  const alignModelType = String(cfg?.align?.modelType || "nla_v3");
+  const alignModelInfo = st && st.models && st.models[alignModelType];
+  const alignReady = Boolean(
+    alignModelInfo
+      ? alignModelInfo.ready
+      : st && (st.modelType === alignModelType || !st.modelType) && st.modelReady
+  );
+  const alignState = {
+    enabled: Boolean(pluginEnabled && alignConfigured),
+    configured: alignConfigured,
+    modelType: alignModelType,
+    ready: alignReady,
+  };
+
+  const genRoute = String(cfg?.generate?.route || "cloud_asr");
+  const genAutoConfigured = Boolean(cfg?.generate?.auto);
+  let genReady = false;
+  if (genRoute === "cloud_audio") {
+    genReady = isEndpointReady(cfg?.generate?.endpoint);
+  } else if (genRoute === "cloud_asr") {
+    genReady = isCloudAsrEndpointReady(cfg?.generate?.cloudAsr);
+  } else if (genRoute === "local_asr") {
+    const localModel = String(cfg?.generate?.localAsrModel || "qwen3_asr");
+    const localInfo = st && st.models && st.models[localModel];
+    genReady = Boolean(
+      localInfo
+        ? localInfo.ready
+        : localModel === "sense_voice" && st && st.modelType === "sense_voice" && st.modelReady
+    );
+  }
+  const generateState = {
+    auto: Boolean(pluginEnabled && genAutoConfigured),
+    autoConfigured: genAutoConfigured,
+    route: genRoute,
+    ready: genReady,
+  };
+
+  const autoTranslateConfigured = Boolean(cfg?.translate?.autoTranslate);
+  const autoRomanizeConfigured = Boolean(cfg?.translate?.autoRomanize);
+  const translateReady = isEndpointReady(cfg?.translate?.endpoint);
+  const romanizeReady = cfg?.translate?.romanizeIndependent
+    ? isEndpointReady(cfg?.translate?.romanizeEndpoint)
+    : translateReady;
+  const translateState = {
+    autoTranslate: Boolean(pluginEnabled && autoTranslateConfigured),
+    autoTranslateConfigured,
+    autoRomanize: Boolean(pluginEnabled && autoRomanizeConfigured),
+    autoRomanizeConfigured,
+    translateReady,
+    romanizeReady,
+  };
+
+  return {
+    enabled: pluginEnabled,
+    streamGranularity,
+    amll,
+    align: alignState,
+    generate: generateState,
+    translate: translateState,
+    canGenerate: Boolean(pluginEnabled && generateState.ready),
+    canTranslate: Boolean(pluginEnabled && translateState.translateReady),
+    canRomanize: Boolean(pluginEnabled && translateState.romanizeReady),
+    canAlign: Boolean(pluginEnabled && alignState.configured && alignState.ready),
+  };
+}
+
+function resolveCurrentLyricSource({ songId, cur, sameSong, hasLyrics, doc, amllState }) {
+  if (!hasLyrics) return "none";
+  if (doc?.generated?.manual && doc?.generated?.lrc) return "manual";
+  const contribSource = sameSong ? String(cur?.contributors?.lyricSource?.name || "") : "";
+  if (
+    contribSource === "AMLL TTML DB" ||
+    (amllState?.enabled && Boolean(doc?.amll?.ttml) && amllAppliedSongs.has(songId))
+  ) {
+    return "amll";
+  }
+  const metaFlags = songId ? getSongMetaFlags(songId) : null;
+  if (
+    doc?.generated?.lrc &&
+    (metaFlags?.noOfficialLyrics ||
+      metaFlags?.isPureMusic ||
+      (sameSong && String(cur?.hash || "").includes("-lfgen")))
+  ) {
+    return "generated";
+  }
+  if (contribSource === "Local") return "local";
+  return "official";
 }
 
 function createStateStore({ events }) {
@@ -132,11 +244,23 @@ function createStateStore({ events }) {
       ? nativeBridge.resolveLocalAudioFile(songId)
       : { isLocalAudio: false, audioPath: "", isEncryptedNcm: false };
 
-    const amllState = getAmllPublicState();
+    const capabilities = getCapabilitiesPublicState();
+    const amllState = capabilities.amll;
+    const lyricSource = resolveCurrentLyricSource({
+      songId,
+      cur,
+      sameSong,
+      hasLyrics,
+      doc,
+      amllState,
+    });
 
     return {
-      enabled: amllState.pluginEnabled,
+      enabled: capabilities.enabled,
+      streamGranularity: capabilities.streamGranularity,
       amll: amllState,
+      capabilities,
+      lyricSource,
       songId,
       title: meta.title || "",
       artist: meta.artist || "",
@@ -1012,6 +1136,9 @@ if (typeof plugin !== "undefined" && typeof plugin.onLoad === "function") {
         stateStore.setHint(payload.hint, payload.songId || "");
       }
     });
+    events.on("models-changed", () => {
+      stateStore?.notify?.();
+    });
     events.on("config-changed", (nextCfg) => {
       const effectiveCfg = nextCfg || getConfig();
       nativeBridge.syncNativeConfig(effectiveCfg, getPaths());
@@ -1386,6 +1513,7 @@ if (typeof plugin !== "undefined" && typeof plugin.onLoad === "function") {
     publicApi = installPublicApi({
       getState: stateStore.getState,
       getAmllState: () => getAmllPublicState(),
+      getCapabilities: () => getCapabilitiesPublicState(),
       actions,
       subscribe: stateStore.subscribe,
     });
