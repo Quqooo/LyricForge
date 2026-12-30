@@ -25,6 +25,8 @@ import {
 } from "./sink/fetch-interceptor.js";
 import { createLyricSink } from "./sink/lyric-sink.js";
 import { installPublicApi } from "./sink/public-api.js";
+import { createRnpnExtensionBridge } from "./sink/rnpn-extension.js";
+import { openLyricEditorModal } from "./ui/lyric-editor-modal.js";
 import { createTranslator, isEndpointReady } from "./llm/translator.js";
 import { createGenerator } from "./llm/generator.js";
 import { isCloudAsrEndpointReady } from "./llm/cloud-asr.js";
@@ -373,6 +375,7 @@ let generator = null;
 let align = null;
 let amllClient = null;
 let publicApi = null;
+let rnpnExtBridge = null;
 let lastAmllBgMode = "";
 let lastAmllMirrorSig = "";
 
@@ -1237,6 +1240,8 @@ function cleanupOnUnload() {
     }
     amllClient?.cancelAll?.();
     align?.stopAll?.();
+    rnpnExtBridge?.dispose?.();
+    rnpnExtBridge = null;
     sink?.dispose?.();
     events?.clear?.();
   } catch {}
@@ -1700,6 +1705,25 @@ if (typeof plugin !== "undefined" && typeof plugin.onLoad === "function") {
       getCapabilities: () => getCapabilitiesPublicState(),
       actions,
       subscribe: stateStore.subscribe,
+    });
+    rnpnExtBridge = createRnpnExtensionBridge({
+      getPublicApi: () => publicApi || (typeof window !== "undefined" ? window.LyricForge : null),
+      isEnabled: () => isPluginEnabled(),
+      openEditor: (api) => {
+        const editable = api?.actions?.getEditableLyrics?.();
+        if (!editable || !editable.ok) {
+          stateStore?.setError?.(editable?.error || "当前歌曲暂无可编辑的歌词");
+          return;
+        }
+        openLyricEditorModal({
+          songId: editable.songId,
+          title: editable.title,
+          artist: editable.artist,
+          initialText: editable.text || "",
+          onSave: async (rawText, opts) => api?.actions?.saveEditedLyrics?.(rawText, opts),
+        });
+      },
+      events,
     });
     stateStore.notify();
 

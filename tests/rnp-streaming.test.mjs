@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { createLyricSink } from "../src/sink/lyric-sink.js";
+import { createRnpnExtensionBridge, RNPN_LYRICS_MENU_ITEMS } from "../src/sink/rnpn-extension.js";
 import { createGenerator } from "../src/llm/generator.js";
 import { createAlignController, readNcmCacheContiguousSize } from "../src/align/index.js";
 import * as parser from "../src/core/lyric-parser.js";
@@ -623,5 +624,99 @@ describe("RNPN-Native unified window.RNPN.lyrics streaming & align retry", () =>
     assert.equal(emitted[2].contributors, undefined);
 
     sink.dispose();
+  });
+
+  it("mounts LyricForge actions into RNPN-Native menu.lyrics with per-item settings toggles", () => {
+    const mounted = new Map();
+    const actionsMap = new Map();
+    let settingsGroup = null;
+    let settingsChangeCb = null;
+    let settingsVals = {};
+    let disposedExt = false;
+
+    globalThis.window = globalThis;
+    globalThis.RNPN = {
+      apiVersion: 1,
+      supports: (cap) => ["slots.v1", "menus.v1", "settings.v1"].includes(cap),
+      register: ({ id, apiVersion }) => {
+        assert.equal(id, "lyricforge");
+        assert.equal(apiVersion, 1);
+        return {
+          id,
+          batch: (fn) => fn(),
+          mount: (slot, comp) => {
+            assert.equal(slot, "menu.lyrics");
+            assert.equal(comp.type, "button");
+            mounted.set(comp.id, comp);
+            return {
+              update: () => {},
+              dispose: () => mounted.delete(comp.id),
+            };
+          },
+          onAction: (name, cb) => {
+            actionsMap.set(name, cb);
+            return () => actionsMap.delete(name);
+          },
+          settings: (group, cb) => {
+            settingsGroup = group;
+            settingsChangeCb = cb;
+            settingsVals = {};
+            for (const f of group.fields) settingsVals[f.id] = f.initial;
+            return {
+              values: () => Object.assign({}, settingsVals),
+              dispose: () => { settingsGroup = null; },
+            };
+          },
+          dispose: () => {
+            disposedExt = true;
+            mounted.clear();
+          },
+        };
+      },
+    };
+
+    const invoked = [];
+    const mockPublicApi = {
+      isEnabled: () => true,
+      actions: {
+        generate: () => invoked.push("generate"),
+        translate: () => invoked.push("translate"),
+        romanize: () => invoked.push("romanize"),
+        realign: () => invoked.push("realign"),
+        writeLyricsToFile: () => invoked.push("write"),
+        clearCurrentSongCache: () => invoked.push("clear"),
+        cancel: () => invoked.push("cancel"),
+      },
+    };
+
+    const bridge = createRnpnExtensionBridge({
+      getPublicApi: () => mockPublicApi,
+      isEnabled: () => true,
+      openEditor: () => invoked.push("edit"),
+    });
+
+    assert.equal(bridge.isConnected(), true);
+    assert.equal(settingsGroup.label, "LyricForge");
+    assert.equal(settingsGroup.fields.length, RNPN_LYRICS_MENU_ITEMS.length);
+    // By default 7 items have initial=true and menu_cancel has initial=false
+    assert.equal(mounted.has("lf_generate"), true);
+    assert.equal(mounted.has("lf_edit"), true);
+    assert.equal(mounted.has("lf_cancel"), false);
+
+    // Triggering menu action invokes LyricForge action
+    actionsMap.get("lf_generate")();
+    actionsMap.get("lf_edit")();
+    assert.deepEqual(invoked, ["generate", "edit"]);
+
+    // Toggling individual settings mounts/unmounts menu items dynamically
+    settingsVals.menu_generate = false;
+    settingsVals.menu_cancel = true;
+    settingsChangeCb(Object.assign({}, settingsVals), "menu_generate");
+    assert.equal(mounted.has("lf_generate"), false);
+    assert.equal(mounted.has("lf_cancel"), true);
+
+    bridge.dispose();
+    assert.equal(disposedExt, true);
+    assert.equal(mounted.size, 0);
   });
 });
