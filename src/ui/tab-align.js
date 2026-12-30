@@ -290,6 +290,15 @@ export function createAlignTab({
     swAutoFix.el
   );
 
+  const swAlignVocalSep = createSwitch(Boolean(alignCfg.useVocalSep), (checked) => {
+    saveAlignPatch({ useVocalSep: checked });
+  });
+  const rowAlignVocalSep = createRow(
+    "对齐前分离人声（NVS）",
+    "默认关闭；开启后在对齐前提取纯人声以降低伴奏干扰（复用生成页已下载的 NVS 模型与人声缓存，未下载时自动回退直接对齐）",
+    swAlignVocalSep.el
+  );
+
   const notePerfMoved = document.createElement("div");
   notePerfMoved.className = "lf-note";
   notePerfMoved.textContent =
@@ -298,6 +307,7 @@ export function createAlignTab({
   cardSched.el.appendChild(rowEnabled.el);
   cardSched.el.appendChild(rowPreAlign.el);
   cardSched.el.appendChild(rowAutoFix.el);
+  cardSched.el.appendChild(rowAlignVocalSep.el);
   cardSched.el.appendChild(notePerfMoved);
   el.appendChild(cardSched.el);
 
@@ -476,6 +486,7 @@ export function createAlignTab({
     swEnabled.setChecked(latestAlign.enabled !== false);
     swPreAlign.setChecked(latestAlign.preAlignNext !== false);
     swAutoFix.setChecked(latestAlign.autoFixLrcOffset !== false);
+    swAlignVocalSep.setChecked(Boolean(latestAlign.useVocalSep));
 
     const latestAmll = latestCfg.amll || {};
     const amllOn = Boolean(latestAmll.enabled);

@@ -85,6 +85,7 @@ export const DEFAULT_CONFIG = {
     enabled: true,
     preAlignNext: true,
     autoFixLrcOffset: true,
+    useVocalSep: false,       // 对齐前使用 NVS 人声分离（默认关闭，复用生成页 NVS 模型与人声缓存）
     modelType: "nla_v3",      // "nla_v3" | "sense_voice"
     nlaMirror: "github",      // "github" | "ghproxy"
     svMirror: "hf_mirror",    // "hf_mirror" | "huggingface"
@@ -294,6 +295,7 @@ function normalizeConfig(cfg) {
   merged.align.enabled = Boolean(merged.align.enabled);
   merged.align.preAlignNext = merged.align.preAlignNext !== false;
   merged.align.autoFixLrcOffset = merged.align.autoFixLrcOffset !== false;
+  merged.align.useVocalSep = Boolean(merged.align.useVocalSep);
   if (!["nla_v3", "sense_voice"].includes(merged.align.modelType)) {
     merged.align.modelType = "nla_v3";
   }

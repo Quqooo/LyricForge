@@ -665,6 +665,7 @@ export function createAlignController({ getConfig, nativeBridge, cache, sink, pa
         cacheDir: getNcmAudioCacheDir(),
         playheadIdx,
         unsynced: activeLinesRef?.unsynced ? 1 : 0,
+        useVocalSep: Boolean(getConfig?.()?.align?.useVocalSep),
         lines: activePayloadLines,
       }),
     ]);

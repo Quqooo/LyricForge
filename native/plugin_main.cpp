@@ -117,6 +117,7 @@ struct TrackJob {
     std::wstring cacheDir;
     std::string langHint;
     bool unsynced = false;
+    bool useVocalSep = false;
     std::vector<LyricLineInput> lines;
 };
 
@@ -139,6 +140,7 @@ public:
             std::lock_guard<std::mutex> lk(mu_);
             running_ = false;
             ++generation_;
+            nvsCancel_.store(true);
         }
         cv_.notify_all();
         if (worker_.joinable()) worker_.join();
@@ -165,9 +167,10 @@ public:
 
     int Submit(const std::string& songId, const std::wstring& audioPath,
                const std::wstring& cacheDir, int playheadIdx, bool unsynced,
-               std::vector<LyricLineInput> lines) {
+               bool useVocalSep, std::vector<LyricLineInput> lines) {
         std::lock_guard<std::mutex> lk(mu_);
         int gen = ++generation_;
+        nvsCancel_.store(true);
         job_ = TrackJob{};
         job_.generation = gen;
         job_.songId = songId;
@@ -175,6 +178,7 @@ public:
         job_.cacheDir = cacheDir;
         job_.langHint = DetectLanguageHint(lines);
         job_.unsynced = unsynced;
+        job_.useVocalSep = useVocalSep;
         job_.lines = std::move(lines);
         hasJob_ = !job_.lines.empty();
         playheadIdx_ = (std::max)(0, playheadIdx);
@@ -196,6 +200,7 @@ public:
     void Cancel() {
         std::lock_guard<std::mutex> lk(mu_);
         ++generation_;
+        nvsCancel_.store(true);
         hasJob_ = false;
         job_ = TrackJob{};
         pendingResults_.clear();
@@ -213,6 +218,7 @@ public:
     void UnloadSync() {
         std::unique_lock<std::mutex> lk(mu_);
         ++generation_;
+        nvsCancel_.store(true);
         hasJob_ = false;
         job_ = TrackJob{};
         pendingResults_.clear();
@@ -402,6 +408,7 @@ private:
     bool busy_ = false;
     bool hasJob_ = false;
     int generation_ = 0;
+    std::atomic<bool> nvsCancel_{false};
     int playheadIdx_ = 0;
     TrackJob job_;
     std::unordered_set<int> alignedLineIndices_;
@@ -544,7 +551,71 @@ private:
                     audioFile = FindNcmCacheFile(curJob.cacheDir, Utf8ToWide(curJob.songId));
                 }
                 std::string err;
-                if (audioFile.empty() || !DecodeAudioTo16kMono(audioFile, pcm, err, !useNla)) {
+                bool decodedOk = false;
+                if (!audioFile.empty() && curJob.useVocalSep) {
+                    std::wstring nvsDir;
+                    std::string nvsModel;
+                    std::wstring vCacheDir;
+                    size_t maxVocalFiles = lyricforge::local_asr::VocalCache::kMaxVocalCacheFiles;
+                    {
+                        auto& shared = lyricforge::local_asr::GetSharedNvs();
+                        std::lock_guard<std::mutex> nvsLk(shared.mu);
+                        nvsDir = shared.configuredDir;
+                        nvsModel = shared.configuredModel;
+                        vCacheDir = shared.vocalCacheDir;
+                        if (shared.maxVocalCacheFiles >= 0) {
+                            maxVocalFiles = static_cast<size_t>(shared.maxVocalCacheFiles);
+                        }
+                    }
+                    nvsModel = lyricforge::local_asr::NormalizeNvsModelName(nvsModel);
+                    vCacheDir = lyricforge::local_asr::VocalCache::ResolveCacheDir(vCacheDir, nvsDir);
+
+                    if (lyricforge::local_asr::VocalCache::TryLoad(
+                            vCacheDir, curJob.songId, audioFile, nvsModel,
+                            SenseVoiceFbank::kSampleRate, pcm)) {
+                        decodedOk = true;
+                    } else if (lyricforge::local_asr::NvsEngine::IsModelFilePresent(nvsDir, nvsModel)) {
+                        nvsCancel_.store(false);
+                        int stereoSr = 44100;
+                        std::vector<float> stereoPcm;
+                        std::string stereoErr;
+                        if (::aligner::DecodeAudioToStereo(
+                                audioFile, stereoSr, stereoPcm, stereoErr, 1800) &&
+                            !nvsCancel_.load()) {
+                            std::string nvsErr;
+                            bool sepOk = false;
+                            {
+                                auto& shared = lyricforge::local_asr::GetSharedNvs();
+                                std::lock_guard<std::mutex> nvsLk(shared.mu);
+                                if (!nvsCancel_.load() && shared.engine.Load(nvsDir, nvsModel, nvsErr)) {
+                                    sepOk = shared.engine.SeparateStereoToMono(
+                                        stereoPcm, stereoSr, SenseVoiceFbank::kSampleRate,
+                                        pcm, nvsCancel_, nullptr, nvsErr);
+                                }
+                            }
+                            stereoPcm.clear();
+                            stereoPcm.shrink_to_fit();
+                            if (sepOk && !nvsCancel_.load() && !pcm.empty()) {
+                                lyricforge::local_asr::VocalCache::Save(
+                                    vCacheDir, curJob.songId, audioFile, nvsModel,
+                                    SenseVoiceFbank::kSampleRate, pcm, maxVocalFiles);
+                                decodedOk = true;
+                            } else {
+                                pcm.clear();
+                            }
+                        }
+                    }
+                }
+                if (!decodedOk) {
+                    if (generation_ != curGen) {
+                        std::lock_guard<std::mutex> lk(mu_);
+                        busy_ = false;
+                        unloadCv_.notify_all();
+                        continue;
+                    }
+                    decodedOk = (!audioFile.empty() && DecodeAudioTo16kMono(audioFile, pcm, err, !useNla));
+                }
+                if (!decodedOk) {
                     std::lock_guard<std::mutex> lk(mu_);
                     if (generation_ == curGen) {
                         lastError_ = audioFile.empty() ? "未找到本地音频或缓存文件" : err;
@@ -918,8 +989,9 @@ char* ApiSubmit(void** args) {
     std::wstring cacheDir = Utf8ToWide(root.GetString("cacheDir", ""));
     int playhead = root.GetInt("playheadIdx", 0);
     bool unsynced = root.GetBool("unsynced", false);
+    bool useVocalSep = root.GetBool("useVocalSep", false);
     auto lines = ParseLinesArray(root, unsynced);
-    int gen = eng.Submit(songId, audioPath, cacheDir, playhead, unsynced, std::move(lines));
+    int gen = eng.Submit(songId, audioPath, cacheDir, playhead, unsynced, useVocalSep, std::move(lines));
     return ReturnStr("{\"ok\":true,\"generation\":" + std::to_string(gen) + "}");
 }
 

@@ -403,6 +403,7 @@ export function createPreAligner({
         audioPath: cand.audioPath,
         cacheDir: ncmCacheDir,
         playheadIdx: 0,
+        useVocalSep: Boolean(getConfig?.()?.align?.useVocalSep),
         lines: payloadLines,
       }),
     ]);
