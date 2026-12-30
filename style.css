@@ -1,0 +1,1365 @@
+/* ==========================================================================
+   LyricForge MSP 毛玻璃设置面板样式（兼容 CEF 91 / Chromium 91）
+   ========================================================================== */
+
+.lf-settings {
+  font-family: "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+  max-width: 780px;
+  padding: 18px 20px 36px;
+  color: inherit;
+  line-height: 1.55;
+}
+
+.lf-settings * {
+  box-sizing: border-box;
+}
+
+/* 顶部标题栏 */
+.lf-settings .lf-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.lf-settings .lf-header-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.lf-settings .lf-header h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+}
+
+.lf-settings .lf-version {
+  font-size: 12px;
+  opacity: 0.6;
+  font-variant-numeric: tabular-nums;
+}
+
+.lf-settings .lf-header-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.lf-settings .lf-header-link {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(128, 128, 128, 0.24);
+  background: rgba(128, 128, 128, 0.08);
+  color: inherit;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  opacity: 0.82;
+  transition: opacity 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.lf-settings .lf-header-link:hover {
+  opacity: 1;
+  border-color: var(--ms-accent, #e88cb8);
+  background: rgba(var(--ms-accent-rgb, 232, 140, 184), 0.14);
+}
+
+/* 状态徽章 */
+.lf-settings .lf-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(var(--ms-accent-rgb, 232, 140, 184), 0.16);
+  color: var(--ms-accent, #e88cb8);
+  white-space: nowrap;
+}
+
+.lf-settings .lf-badge.lf-ok {
+  background: rgba(56, 178, 114, 0.18);
+  color: #2f9e62;
+}
+
+.lf-settings .lf-badge.lf-warn {
+  background: rgba(235, 160, 48, 0.2);
+  color: #c77c16;
+}
+
+.lf-settings .lf-badge.lf-err {
+  background: rgba(226, 76, 75, 0.18);
+  color: #d64545;
+}
+
+.lf-settings .lf-badge.lf-muted {
+  background: rgba(128, 128, 128, 0.14);
+  color: inherit;
+  opacity: 0.66;
+}
+
+html.mspring-dark .lf-settings .lf-badge.lf-ok {
+  color: #5cd694;
+}
+
+html.mspring-dark .lf-settings .lf-badge.lf-warn {
+  color: #f4b756;
+}
+
+html.mspring-dark .lf-settings .lf-badge.lf-err {
+  color: #ff7a78;
+}
+
+/* 顶部当前歌曲快捷操作栏 */
+.lf-settings .lf-topbar {
+  background: rgba(255, 255, 255, 0.48);
+  border: 1px solid rgba(128, 128, 128, 0.18);
+  border-radius: 14px;
+  padding: 13px 16px;
+  margin-bottom: 14px;
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+}
+
+html.mspring-dark .lf-settings .lf-topbar {
+  background: rgba(36, 34, 48, 0.56);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.lf-settings .lf-topbar-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.lf-settings .lf-song-info {
+  flex: 1;
+  min-width: 180px;
+}
+
+.lf-settings .lf-song-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.lf-settings .lf-song-artist {
+  font-size: 12px;
+  opacity: 0.7;
+  margin-top: 2px;
+}
+
+.lf-settings .lf-chip-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lf-settings .lf-topbar-status {
+  margin-top: 8px;
+  font-size: 12px;
+  opacity: 0.82;
+  min-height: 18px;
+  word-break: break-word;
+}
+
+.lf-settings .lf-topbar-status.is-error {
+  color: #d64545;
+  opacity: 1;
+}
+
+html.mspring-dark .lf-settings .lf-topbar-status.is-error {
+  color: #ff7a78;
+}
+
+.lf-settings .lf-topbar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(128, 128, 128, 0.12);
+}
+
+.lf-settings .lf-topbar-actions-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* 4 标签页导航栏 */
+.lf-settings .lf-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  background: rgba(128, 128, 128, 0.1);
+  border: 1px solid rgba(128, 128, 128, 0.14);
+}
+
+.lf-settings .lf-tab-btn {
+  flex: 1;
+  padding: 8px 14px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  opacity: 0.78;
+  transition: background-color 0.18s ease, color 0.18s ease, opacity 0.18s ease, box-shadow 0.18s ease;
+}
+
+.lf-settings .lf-tab-btn:hover {
+  opacity: 1;
+  background: rgba(128, 128, 128, 0.12);
+}
+
+.lf-settings .lf-tab-btn.active {
+  opacity: 1;
+  background: var(--ms-accent, #e88cb8);
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 2px 10px rgba(var(--ms-accent-rgb, 232, 140, 184), 0.34);
+}
+
+/* 卡片与表单行 */
+.lf-settings .lf-card {
+  background: rgba(128, 128, 128, 0.08);
+  border: 1px solid rgba(128, 128, 128, 0.16);
+  border-radius: 14px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+}
+
+.lf-settings .lf-card.is-hidden {
+  display: none;
+}
+
+html.mspring-dark .lf-settings .lf-card {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.lf-settings .lf-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.lf-settings .lf-card-title {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0 0 6px;
+  opacity: 0.94;
+}
+
+.lf-settings .lf-card-header .lf-card-title {
+  margin-bottom: 0;
+}
+
+.lf-settings .lf-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 0;
+  border-top: 1px solid rgba(128, 128, 128, 0.12);
+}
+
+.lf-settings .lf-row:first-of-type {
+  border-top: none;
+}
+
+.lf-settings .lf-row.lf-row-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.lf-settings .lf-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.lf-settings .lf-label strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.lf-settings .lf-label small {
+  display: block;
+  font-size: 12px;
+  opacity: 0.68;
+  margin-top: 2px;
+  word-break: break-word;
+}
+
+.lf-settings .lf-label-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 开关组件 */
+.lf-settings .lf-switch {
+  position: relative;
+  display: inline-block;
+  width: 42px;
+  height: 24px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.lf-settings .lf-switch.is-disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.lf-settings .lf-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+  margin: 0;
+}
+
+.lf-settings .lf-switch-slider {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: rgba(128, 128, 128, 0.34);
+  transition: background-color 0.2s ease;
+}
+
+.lf-settings .lf-switch-slider::before {
+  content: "";
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  left: 3px;
+  top: 3px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
+  transition: transform 0.2s ease;
+}
+
+.lf-settings .lf-switch input:checked + .lf-switch-slider {
+  background: var(--ms-accent, #e88cb8);
+}
+
+.lf-settings .lf-switch input:checked + .lf-switch-slider::before {
+  transform: translateX(18px);
+}
+
+/* 按钮组 */
+.lf-settings .lf-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.lf-settings .lf-btn {
+  padding: 6px 13px;
+  border-radius: 8px;
+  border: 1px solid rgba(128, 128, 128, 0.24);
+  background: rgba(128, 128, 128, 0.1);
+  color: inherit;
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.lf-settings .lf-btn:hover:not(:disabled) {
+  background: rgba(128, 128, 128, 0.2);
+}
+
+.lf-settings .lf-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.lf-settings .lf-btn-primary {
+  background: var(--ms-accent, #e88cb8);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.lf-settings .lf-btn-primary:hover:not(:disabled) {
+  filter: brightness(0.92);
+  background: var(--ms-accent, #e88cb8);
+}
+
+.lf-settings .lf-btn-danger {
+  border-color: rgba(226, 76, 75, 0.38);
+  color: #d64545;
+}
+
+html.mspring-dark .lf-settings .lf-btn-danger {
+  color: #ff7a78;
+}
+
+.lf-settings .lf-btn-danger:hover:not(:disabled) {
+  background: rgba(226, 76, 75, 0.14);
+}
+
+.lf-settings .lf-btn-sm {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+/* MSP 风格自定义毛玻璃下拉菜单（规避 CEF 91 原生 select 弹出错位） */
+.lf-settings .lf-select {
+  position: relative;
+  min-width: 150px;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.lf-settings .lf-select-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: rgba(128, 128, 128, 0.12);
+  color: inherit;
+  font-family: inherit;
+  border: 1px solid rgba(128, 128, 128, 0.24);
+  border-radius: 9px;
+  padding: 6px 12px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.lf-settings .lf-select-trigger:hover {
+  border-color: rgba(var(--ms-accent-rgb, 232, 140, 184), 0.55);
+  background: rgba(128, 128, 128, 0.17);
+}
+
+.lf-settings .lf-select.open .lf-select-trigger {
+  border-color: var(--ms-accent, #e88cb8);
+  box-shadow: 0 0 0 3px rgba(var(--ms-accent-rgb, 232, 140, 184), 0.18);
+}
+
+.lf-settings .lf-select-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lf-settings .lf-select-arrow {
+  width: 12px;
+  height: 12px;
+  opacity: 0.7;
+  transition: transform 0.18s ease;
+  flex-shrink: 0;
+}
+
+.lf-settings .lf-select.open .lf-select-arrow {
+  transform: rotate(180deg);
+}
+
+.lf-settings .lf-select-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 100%;
+  max-width: 340px;
+  padding: 5px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(128, 128, 128, 0.18);
+  box-shadow: 0 10px 28px rgba(40, 30, 60, 0.16);
+  backdrop-filter: blur(20px) saturate(1.5);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  z-index: 90;
+  display: none;
+}
+
+.lf-settings .lf-select.open-up .lf-select-menu {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+html.mspring-dark .lf-settings .lf-select-menu {
+  background: rgba(34, 32, 46, 0.94);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+.lf-settings .lf-select.open .lf-select-menu {
+  display: block;
+}
+
+.lf-settings .lf-select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.lf-settings .lf-select-option:hover {
+  background: rgba(var(--ms-accent-rgb, 232, 140, 184), 0.14);
+}
+
+.lf-settings .lf-select-option.active {
+  background: rgba(var(--ms-accent-rgb, 232, 140, 184), 0.22);
+  color: var(--ms-accent, #e88cb8);
+  font-weight: 600;
+}
+
+/* 输入框与密码显隐框 */
+.lf-settings .lf-input-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  width: 280px;
+  max-width: 100%;
+}
+
+.lf-settings .lf-input {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(128, 128, 128, 0.24);
+  background: rgba(128, 128, 128, 0.1);
+  color: inherit;
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
+}
+
+.lf-settings .lf-input:focus {
+  border-color: var(--ms-accent, #e88cb8);
+  background: rgba(128, 128, 128, 0.14);
+  box-shadow: 0 0 0 3px rgba(var(--ms-accent-rgb, 232, 140, 184), 0.18);
+}
+
+.lf-settings .lf-input::placeholder {
+  color: inherit;
+  opacity: 0.42;
+}
+
+.lf-settings .lf-eye-btn {
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(128, 128, 128, 0.24);
+  background: rgba(128, 128, 128, 0.1);
+  color: inherit;
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.lf-settings .lf-eye-btn:hover {
+  background: rgba(128, 128, 128, 0.2);
+}
+
+/* 提示词编辑区与只读格式约束预览 */
+.lf-settings .lf-prompt-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(128, 128, 128, 0.1);
+  margin-bottom: 8px;
+}
+
+.lf-settings .lf-prompt-tab {
+  padding: 4px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  opacity: 0.75;
+}
+
+.lf-settings .lf-prompt-tab:hover {
+  opacity: 1;
+}
+
+.lf-settings .lf-prompt-tab.active {
+  opacity: 1;
+  background: rgba(var(--ms-accent-rgb, 232, 140, 184), 0.22);
+  color: var(--ms-accent, #e88cb8);
+  font-weight: 600;
+}
+
+.lf-settings .lf-textarea {
+  width: 100%;
+  min-height: 98px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(128, 128, 128, 0.24);
+  background: rgba(128, 128, 128, 0.08);
+  color: inherit;
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.55;
+  resize: vertical;
+  outline: none;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.lf-settings .lf-textarea:focus {
+  border-color: var(--ms-accent, #e88cb8);
+  box-shadow: 0 0 0 3px rgba(var(--ms-accent-rgb, 232, 140, 184), 0.18);
+}
+
+.lf-settings .lf-prompt-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.lf-settings .lf-readonly-box {
+  margin-top: 8px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px dashed rgba(var(--ms-accent-rgb, 232, 140, 184), 0.45);
+  background: rgba(var(--ms-accent-rgb, 232, 140, 184), 0.07);
+}
+
+.lf-settings .lf-readonly-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ms-accent, #e88cb8);
+  margin-bottom: 4px;
+}
+
+.lf-settings .lf-readonly-text {
+  margin: 0;
+  font-family: Consolas, "Cascadia Mono", "Microsoft YaHei UI", monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  opacity: 0.86;
+  user-select: text;
+}
+
+/* MSP 风格滑块组件 */
+.lf-settings .lf-range-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.lf-settings input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 156px;
+  height: 6px;
+  border-radius: 999px;
+  outline: none;
+  cursor: pointer;
+  background: linear-gradient(
+    to right,
+    var(--ms-accent, #e88cb8) 0%,
+    var(--ms-accent, #e88cb8) var(--lf-pct, 0%),
+    rgba(128, 128, 128, 0.26) var(--lf-pct, 0%),
+    rgba(128, 128, 128, 0.26) 100%
+  );
+}
+
+.lf-settings input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2.5px solid var(--ms-accent, #e88cb8);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.lf-settings input[type="range"]::-webkit-slider-thumb:hover {
+  transform: scale(1.14);
+  box-shadow: 0 2px 8px rgba(var(--ms-accent-rgb, 232, 140, 184), 0.45);
+}
+
+.lf-settings .lf-range-val {
+  min-width: 52px;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+/* 进度条与状态提示 */
+.lf-settings .lf-progress-wrap {
+  margin-top: 8px;
+  display: none;
+}
+
+.lf-settings .lf-progress-wrap.show {
+  display: block;
+}
+
+.lf-settings .lf-progress-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(128, 128, 128, 0.2);
+  overflow: hidden;
+}
+
+.lf-settings .lf-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: var(--ms-accent, #e88cb8);
+  transition: width 0.2s ease;
+}
+
+.lf-settings .lf-progress-text {
+  font-size: 12px;
+  opacity: 0.78;
+  margin-top: 4px;
+}
+
+.lf-settings .lf-status-line {
+  font-size: 12px;
+  opacity: 0.8;
+  margin-top: 6px;
+  word-break: break-word;
+}
+
+.lf-settings .lf-note {
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: rgba(128, 128, 128, 0.09);
+  font-size: 12px;
+  opacity: 0.82;
+  margin-top: 8px;
+}
+
+.lf-settings .lf-collapse {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px dashed rgba(128, 128, 128, 0.18);
+}
+
+.lf-settings .lf-collapse.is-hidden {
+  display: none;
+}
+
+/* 生成路线分段切换按钮 */
+.lf-settings .lf-seg-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(128, 128, 128, 0.12);
+  border: 1px solid rgba(128, 128, 128, 0.16);
+  flex-shrink: 0;
+}
+
+.lf-settings .lf-seg-btn {
+  padding: 5px 12px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  opacity: 0.78;
+  white-space: nowrap;
+  transition: background-color 0.16s ease, color 0.16s ease, opacity 0.16s ease;
+}
+
+.lf-settings .lf-seg-btn:hover {
+  opacity: 1;
+  background: rgba(128, 128, 128, 0.12);
+}
+
+.lf-settings .lf-seg-btn.active {
+  opacity: 1;
+  background: var(--ms-accent, #e88cb8);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+/* 多模型按需下载独立槽位 */
+.lf-settings .lf-model-slot {
+  padding: 11px 12px;
+  border-radius: 11px;
+  background: rgba(128, 128, 128, 0.06);
+  border: 1px solid rgba(128, 128, 128, 0.14);
+  margin-top: 10px;
+}
+
+html.mspring-dark .lf-settings .lf-model-slot {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+.lf-settings .lf-model-slot-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.lf-settings .lf-model-slot-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lf-settings .lf-select.is-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.lf-settings .lf-select.is-disabled .lf-select-trigger {
+  cursor: not-allowed;
+}
+
+/* ==========================================================================
+   手动歌词编辑浮层（挂于 document.body，独立 MSP 毛玻璃与语法高亮配色）
+   ========================================================================== */
+
+.lf-modal-backdrop {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 99999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(18, 16, 28, 0.42);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  font-family: "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+  color: #242632;
+}
+
+.lf-modal-backdrop * {
+  box-sizing: border-box;
+}
+
+html.mspring-dark .lf-modal-backdrop {
+  background: rgba(8, 8, 14, 0.62);
+  color: #eef0f6;
+}
+
+.lf-modal.lf-lyric-editor-modal {
+  width: 780px;
+  max-width: 92vw;
+  height: 78vh;
+  max-height: 760px;
+  min-height: 420px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  background: rgba(252, 252, 255, 0.92);
+  border: 1px solid rgba(128, 128, 128, 0.22);
+  box-shadow: 0 22px 60px rgba(24, 18, 42, 0.28);
+  backdrop-filter: blur(26px) saturate(1.5);
+  -webkit-backdrop-filter: blur(26px) saturate(1.5);
+  overflow: hidden;
+}
+
+html.mspring-dark .lf-modal.lf-lyric-editor-modal {
+  background: rgba(30, 29, 42, 0.94);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.56);
+}
+
+.lf-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 15px 18px 12px;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.16);
+}
+
+.lf-modal-title-wrap {
+  min-width: 0;
+  flex: 1;
+}
+
+.lf-modal-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lf-modal-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.lf-modal-sub {
+  margin-top: 3px;
+  font-size: 12px;
+  opacity: 0.72;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lf-modal-close {
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.7;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
+}
+
+.lf-modal-close:hover {
+  opacity: 1;
+  background: rgba(128, 128, 128, 0.16);
+}
+
+.lf-modal-backdrop .lf-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11.5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(128, 128, 128, 0.14);
+  color: inherit;
+  white-space: nowrap;
+}
+
+.lf-modal-backdrop .lf-badge.lf-ok {
+  background: rgba(56, 178, 114, 0.18);
+  color: #2f9e62;
+}
+
+.lf-modal-backdrop .lf-badge.lf-muted {
+  opacity: 0.72;
+}
+
+html.mspring-dark .lf-modal-backdrop .lf-badge.lf-ok {
+  color: #5cd694;
+}
+
+.lf-editor-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 18px;
+  font-size: 12px;
+  background: rgba(128, 128, 128, 0.06);
+  border-bottom: 1px solid rgba(128, 128, 128, 0.12);
+}
+
+.lf-editor-stats {
+  font-weight: 500;
+  opacity: 0.85;
+  font-variant-numeric: tabular-nums;
+}
+
+.lf-editor-stats.has-warn {
+  color: #c77c16;
+  opacity: 1;
+}
+
+html.mspring-dark .lf-editor-stats.has-warn {
+  color: #f4b756;
+}
+
+.lf-editor-legend {
+  opacity: 0.68;
+  font-family: Consolas, "Cascadia Mono", "Microsoft YaHei UI", monospace;
+  font-size: 11.5px;
+}
+
+/* 双层叠放语法高亮编辑器（高亮 pre + 透明 textarea 强制同字体/整数行高/同滚动条宽，防全局主题覆盖错位） */
+.lf-editor-stage {
+  position: relative;
+  flex: 1;
+  min-height: 220px;
+  background: rgba(255, 255, 255, 0.56);
+  overflow: hidden;
+}
+
+html.mspring-dark .lf-editor-stage {
+  background: rgba(18, 18, 28, 0.72);
+}
+
+.lf-modal-backdrop .lf-editor-stage .lf-editor-highlight,
+.lf-modal-backdrop .lf-editor-stage .lf-editor-input {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0 !important;
+  padding: 14px 16px !important;
+  border: 0 !important;
+  outline: none;
+  box-sizing: border-box !important;
+  font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif !important;
+  font-size: 13px !important;
+  font-weight: 400 !important;
+  font-style: normal !important;
+  line-height: 24px !important;
+  font-variant-numeric: tabular-nums !important;
+  letter-spacing: 0 !important;
+  word-spacing: 0 !important;
+  font-kerning: none !important;
+  font-variant-ligatures: none !important;
+  tab-size: 2 !important;
+  white-space: pre-wrap !important;
+  word-wrap: break-word !important;
+  overflow-wrap: break-word !important;
+  word-break: break-word !important;
+  overflow-y: scroll !important;
+  overflow-x: hidden !important;
+}
+
+.lf-modal-backdrop .lf-editor-stage .lf-editor-highlight {
+  z-index: 1;
+  pointer-events: none;
+  color: #242632;
+  background: transparent !important;
+}
+
+html.mspring-dark .lf-modal-backdrop .lf-editor-stage .lf-editor-highlight {
+  color: #ebedf5;
+}
+
+.lf-modal-backdrop .lf-editor-stage .lf-editor-code {
+  display: inline;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  font-family: inherit !important;
+  font-size: inherit !important;
+  font-weight: inherit !important;
+  font-style: inherit !important;
+  line-height: inherit !important;
+  letter-spacing: inherit !important;
+  word-spacing: inherit !important;
+  font-kerning: inherit !important;
+  font-variant-ligatures: inherit !important;
+}
+
+.lf-modal-backdrop .lf-editor-stage .lf-editor-input {
+  z-index: 2;
+  color: transparent !important;
+  -webkit-text-fill-color: transparent;
+  background: transparent !important;
+  caret-color: var(--ms-accent, #e88cb8) !important;
+  resize: none !important;
+}
+
+.lf-editor-input::selection {
+  background: rgba(var(--ms-accent-rgb, 232, 140, 184), 0.32);
+  color: transparent;
+}
+
+.lf-editor-input::placeholder {
+  color: rgba(128, 128, 128, 0.52);
+}
+
+.lf-editor-input::-webkit-scrollbar,
+.lf-editor-highlight::-webkit-scrollbar {
+  width: 8px;
+}
+
+.lf-editor-input::-webkit-scrollbar-track,
+.lf-editor-highlight::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.lf-editor-input::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(128, 128, 128, 0.32);
+}
+
+.lf-editor-input::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 128, 128, 0.5);
+}
+
+.lf-editor-highlight::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+
+/* 语法高亮词元配色（浅色 / 深色双主题自适应） */
+.lf-tok-time {
+  color: #c23b78;
+  background: rgba(var(--ms-accent-rgb, 232, 140, 184), 0.14);
+  border-radius: 4px;
+}
+
+html.mspring-dark .lf-tok-time {
+  color: #ff8dc4;
+  background: rgba(var(--ms-accent-rgb, 232, 140, 184), 0.18);
+}
+
+.lf-tok-time-invalid {
+  color: #d64545;
+  background: rgba(226, 76, 75, 0.18);
+  border-radius: 4px;
+  text-decoration: underline wavy #d64545;
+}
+
+html.mspring-dark .lf-tok-time-invalid {
+  color: #ff7a78;
+  background: rgba(226, 76, 75, 0.24);
+  text-decoration: underline wavy #ff7a78;
+}
+
+.lf-tok-tag-trans {
+  color: #1f8a52;
+  background: rgba(56, 178, 114, 0.16);
+  border-radius: 4px;
+}
+
+.lf-tok-text-trans {
+  color: #216e46;
+}
+
+html.mspring-dark .lf-tok-tag-trans {
+  color: #63df9d;
+  background: rgba(56, 178, 114, 0.2);
+}
+
+html.mspring-dark .lf-tok-text-trans {
+  color: #9de8be;
+}
+
+.lf-tok-tag-roman {
+  color: #b86e0c;
+  background: rgba(235, 160, 48, 0.18);
+  border-radius: 4px;
+}
+
+.lf-tok-text-roman {
+  color: #8f560d;
+}
+
+html.mspring-dark .lf-tok-tag-roman {
+  color: #f6bc62;
+  background: rgba(235, 160, 48, 0.22);
+}
+
+html.mspring-dark .lf-tok-text-roman {
+  color: #f7d294;
+}
+
+.lf-tok-meta {
+  color: #7254b8;
+}
+
+html.mspring-dark .lf-tok-meta {
+  color: #b79bf5;
+}
+
+.lf-tok-comment {
+  color: #7b8094;
+}
+
+html.mspring-dark .lf-tok-comment {
+  color: #8c92a8;
+}
+
+.lf-editor-error {
+  padding: 7px 18px;
+  font-size: 12px;
+  color: #d64545;
+  background: rgba(226, 76, 75, 0.1);
+  border-top: 1px solid rgba(226, 76, 75, 0.2);
+}
+
+.lf-editor-error.is-warn {
+  color: #b86e0c;
+  background: rgba(235, 160, 48, 0.12);
+  border-top-color: rgba(235, 160, 48, 0.24);
+}
+
+html.mspring-dark .lf-editor-error {
+  color: #ff7a78;
+}
+
+html.mspring-dark .lf-editor-error.is-warn {
+  color: #f4b756;
+}
+
+/* 底部触发选项与动作按钮 */
+.lf-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 18px;
+  border-top: 1px solid rgba(128, 128, 128, 0.16);
+  background: rgba(128, 128, 128, 0.05);
+}
+
+.lf-editor-triggers {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.lf-editor-triggers-label {
+  font-size: 12px;
+  opacity: 0.72;
+}
+
+.lf-check {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 16px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.lf-check input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+  margin: 0;
+  pointer-events: none;
+}
+
+.lf-check-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  border: 1.5px solid rgba(128, 128, 128, 0.48);
+  background: rgba(128, 128, 128, 0.08);
+  color: #ffffff;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.lf-check-icon {
+  display: block;
+  width: 11px;
+  height: 11px;
+  opacity: 0;
+  transform: scale(0.85);
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.lf-check input:checked + .lf-check-box {
+  background: var(--ms-accent, #e88cb8);
+  border-color: var(--ms-accent, #e88cb8);
+}
+
+.lf-check input:checked + .lf-check-box .lf-check-icon {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.lf-modal-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.lf-modal-backdrop .lf-btn {
+  padding: 6px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(128, 128, 128, 0.24);
+  background: rgba(128, 128, 128, 0.1);
+  color: inherit;
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
+}
+
+.lf-modal-backdrop .lf-btn:hover:not(:disabled) {
+  background: rgba(128, 128, 128, 0.2);
+}
+
+.lf-modal-backdrop .lf-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.lf-modal-backdrop .lf-btn-primary {
+  background: var(--ms-accent, #e88cb8);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.lf-modal-backdrop .lf-btn-primary:hover:not(:disabled) {
+  filter: brightness(0.92);
+  background: var(--ms-accent, #e88cb8);
+}
