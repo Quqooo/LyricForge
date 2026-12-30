@@ -314,6 +314,59 @@ export function createGenerateTab({
     swAuto.el
   );
 
+  const GEN_AMLL_PRIORITY_DESCS = {
+    official: "官方优先：仅官方无歌词时使用 AMLL 词库（仅在线曲目），未命中再回退当前生成路线",
+    amll: "AMLL 优先：已有官方歌词时也优先使用 AMLL 词库原词（手动编辑版仍保持最高优先级）",
+  };
+
+  const genAmllCollapse = document.createElement("div");
+  genAmllCollapse.className = "lf-collapse" + (gen.useAmll ? "" : " is-hidden");
+
+  const swGenAmll = createSwitch(Boolean(gen.useAmll), (checked) => {
+    savePatch({ useAmll: checked });
+    genAmllCollapse.classList.toggle("is-hidden", !checked);
+  });
+  const rowGenAmll = createRow(
+    "使用 AMLL 词库",
+    "网易云在线曲目可使用 AMLL 开源词库获取原词（本地文件不可用）；未命中时回退当前生成路线",
+    swGenAmll.el
+  );
+
+  const genAmllPriorityGroup = document.createElement("div");
+  genAmllPriorityGroup.className = "lf-seg-group";
+  const genAmllPriorityBtns = new Map();
+  let rowGenAmllPriority = null;
+  function syncGenAmllPriority(val) {
+    const active = val === "amll" ? "amll" : "official";
+    genAmllPriorityBtns.forEach((btn, k) => btn.classList.toggle("active", k === active));
+    if (rowGenAmllPriority) {
+      rowGenAmllPriority.setDesc(GEN_AMLL_PRIORITY_DESCS[active]);
+    }
+  }
+  for (const it of [
+    { value: "official", label: "官方优先" },
+    { value: "amll", label: "AMLL 优先" },
+  ]) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "lf-seg-btn";
+    btn.textContent = it.label;
+    btn.addEventListener("click", () => {
+      savePatch({ amllPriority: it.value });
+      syncGenAmllPriority(it.value);
+    });
+    genAmllPriorityBtns.set(it.value, btn);
+    genAmllPriorityGroup.appendChild(btn);
+  }
+  const initGenAmllPriority = gen.amllPriority === "amll" ? "amll" : "official";
+  rowGenAmllPriority = createRow(
+    "官方与 AMLL 优先级",
+    GEN_AMLL_PRIORITY_DESCS[initGenAmllPriority],
+    genAmllPriorityGroup
+  );
+  syncGenAmllPriority(initGenAmllPriority);
+  genAmllCollapse.appendChild(rowGenAmllPriority.el);
+
   const badgeNvs = createBadge(
     gen.useVocalSep ? "已启用" : "可选",
     gen.useVocalSep ? "ok" : "muted"
@@ -349,6 +402,8 @@ export function createGenerateTab({
 
   cardStrategy.el.appendChild(rowRoute.el);
   cardStrategy.el.appendChild(rowAuto.el);
+  cardStrategy.el.appendChild(rowGenAmll.el);
+  cardStrategy.el.appendChild(genAmllCollapse);
   cardStrategy.el.appendChild(rowVocalSep.el);
   cardStrategy.el.appendChild(rowNvsModel.el);
   el.appendChild(cardStrategy.el);
@@ -950,6 +1005,9 @@ export function createGenerateTab({
 
     applyRouteVisibility(route);
     swAuto.setChecked(Boolean(latest.auto));
+    swGenAmll.setChecked(Boolean(latest.useAmll));
+    genAmllCollapse.classList.toggle("is-hidden", !latest.useAmll);
+    syncGenAmllPriority(latest.amllPriority === "amll" ? "amll" : "official");
     swVocalSep.setChecked(Boolean(latest.useVocalSep));
     badgeNvs.set(
       latest.useVocalSep ? "已启用" : "可选",

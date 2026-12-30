@@ -10,6 +10,7 @@ import * as parser from "../src/core/lyric-parser.js";
 import {
   parseTtmlTimeMs,
   parseAmllTtml,
+  matchAmllTranslationsToLyrics,
   buildAmllUrl,
   createAmllClient,
 } from "../src/amll/index.js";
@@ -427,5 +428,90 @@ describe("AMLL defaults & fetch-interceptor priority matrix", () => {
     assert.equal(disabledCaps.align.configured, true);
     assert.equal(disabledCaps.generate.auto, false);
     assert.equal(disabledCaps.generate.autoConfigured, true);
+  });
+
+  it("supports AMLL translation language selection and independent translation/romanization matching", () => {
+    assert.equal(DEFAULT_CONFIG.generate.useAmll, false);
+    assert.equal(DEFAULT_CONFIG.generate.amllPriority, "official");
+    assert.equal(DEFAULT_CONFIG.translate.useAmllTranslation, false);
+    assert.equal(DEFAULT_CONFIG.translate.amllTranslationPriority, "official");
+    assert.equal(DEFAULT_CONFIG.translate.useAmllRomanization, false);
+    assert.equal(DEFAULT_CONFIG.translate.amllRomanizationPriority, "official");
+    assert.equal(DEFAULT_CONFIG.translate.amllTranslationLang, "zh-CN");
+
+    const multiLangTtml = `<?xml version="1.0" encoding="utf-8"?>
+<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+  <body>
+    <div>
+      <p begin="00:01.000" end="00:03.000">
+        <span begin="00:01.000" end="00:02.000">Hello</span>
+        <span begin="00:02.000" end="00:03.000">world</span>
+        <span ttm:role="x-translation" xml:lang="zh-CN">你好世界</span>
+        <span ttm:role="x-translation" xml:lang="zh-TW">你好世界（繁）</span>
+        <span ttm:role="x-translation" xml:lang="ja">こんにちは世界</span>
+        <span ttm:role="x-roman">ha lo wo ru do</span>
+      </p>
+    </div>
+  </body>
+</tt>`;
+
+    const zhCn = parseAmllTtml(multiLangTtml, { translationLang: "zh-CN" });
+    assert.equal(zhCn.lines[0].translatedLyric, "你好世界");
+
+    const zhTw = parseAmllTtml(multiLangTtml, { translationLang: "zh-TW" });
+    assert.equal(zhTw.lines[0].translatedLyric, "你好世界（繁）");
+
+    const ja = parseAmllTtml(multiLangTtml, { translationLang: "ja" });
+    assert.equal(ja.lines[0].translatedLyric, "こんにちは世界");
+
+    const ko = parseAmllTtml(multiLangTtml, { translationLang: "ko" });
+    assert.equal(ko.lines[0].translatedLyric, undefined);
+
+    const target = [{ time: 1150, duration: 2000, originalLyric: "Hello world" }];
+    // Independent translation only
+    const mTrans = matchAmllTranslationsToLyrics(target, multiLangTtml, {
+      translationLang: "zh-TW",
+      needTranslate: true,
+      needRomanize: false,
+    });
+    assert.equal(mTrans.translatedApplied, true);
+    assert.equal(mTrans.romanizedApplied, false);
+    assert.equal(mTrans.translatedLines["0"], "你好世界（繁）");
+
+    // Independent romanization only
+    const mRoman = matchAmllTranslationsToLyrics(target, multiLangTtml, {
+      translationLang: "ko",
+      needTranslate: false,
+      needRomanize: true,
+    });
+    assert.equal(mRoman.translatedApplied, false);
+    assert.equal(mRoman.romanizedApplied, true);
+    assert.equal(mRoman.romanizedLines["0"], "ha lo wo ru do");
+
+    // Missing requested language triggers clean fallback (translatedApplied = false)
+    const mMissLang = matchAmllTranslationsToLyrics(target, multiLangTtml, {
+      translationLang: "ko",
+      needTranslate: true,
+      needRomanize: false,
+    });
+    assert.equal(mMissLang.translatedApplied, false);
+
+    // AMLL priority overrides existing official translation when overrideTranslation=true
+    const targetWithOfficial = [
+      { time: 1150, duration: 2000, originalLyric: "Hello world", translatedLyric: "官方旧译" },
+    ];
+    const mKeepOfficial = matchAmllTranslationsToLyrics(targetWithOfficial, multiLangTtml, {
+      translationLang: "zh-CN",
+      needTranslate: true,
+      overrideTranslation: false,
+    });
+    assert.equal(mKeepOfficial.translatedApplied, false);
+    const mOverrideOfficial = matchAmllTranslationsToLyrics(targetWithOfficial, multiLangTtml, {
+      translationLang: "zh-CN",
+      needTranslate: true,
+      overrideTranslation: true,
+    });
+    assert.equal(mOverrideOfficial.translatedApplied, true);
+    assert.equal(mOverrideOfficial.translatedLines["0"], "你好世界");
   });
 });

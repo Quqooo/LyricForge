@@ -779,16 +779,16 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
     const lyrics = detail.lyrics;
     const patches = [];
 
-    const collectField = (linesMap, field) => {
+    const collectField = (linesMap, field, overwrite = false) => {
       if (!linesMap || typeof linesMap !== "object") return;
       for (let i = 0; i < lyrics.length; i++) {
         const line = lyrics[i];
         if (isBlankOrInterludeLine(line) || isLyricMetadata(line.originalLyric)) continue;
-        if (line[field]) continue;
+        if (!overwrite && line[field]) continue;
         const val = linesMap[String(i)];
         if (typeof val === "string" && val.trim()) {
           const clean = sanitizeRnpText(val);
-          if (clean) {
+          if (clean && clean !== line[field]) {
             patches.push({ index: i, field, value: clean });
           }
         }
@@ -796,10 +796,10 @@ export function createLyricSink({ getConfig, getPlayingSongId, onMutated } = {})
     };
 
     if (cacheDoc.translated?.lines) {
-      collectField(cacheDoc.translated.lines, "translatedLyric");
+      collectField(cacheDoc.translated.lines, "translatedLyric", Boolean(options.overwriteTranslated));
     }
     if (cacheDoc.romanized?.lines) {
-      collectField(cacheDoc.romanized.lines, "romanLyric");
+      collectField(cacheDoc.romanized.lines, "romanLyric", Boolean(options.overwriteRomanized));
     }
 
     if (patches.length === 0) return false;

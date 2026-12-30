@@ -1,9 +1,11 @@
 // Tab 2：「翻译」设置页（自动翻译/音译、附带音频、外语阈值、流式粒度、翻译/音译端点与 3 套提示词）
 
 import { DEFAULT_PROMPTS, FORMAT_CONSTRAINTS } from "../llm/prompts.js";
+import { AMLL_TRANSLATION_LANG_OPTIONS } from "../amll/index.js";
 import {
   createCard,
   createEndpointForm,
+  createGlassSelect,
   createPromptEditor,
   createRange,
   createRow,
@@ -76,6 +78,100 @@ export function createTranslateTab({ getConfig, updateConfig, saveConfig, events
     swAutoRomanize.el
   );
 
+  const AMLL_TRANS_PRIORITY_DESCS = {
+    official: "官方优先：仅无官方译文时使用 AMLL 词库，未命中再回退大模型翻译",
+    amll: "AMLL 优先：已有官方译文时也优先使用 AMLL 词库译文",
+  };
+  const AMLL_ROMAN_PRIORITY_DESCS = {
+    official: "官方优先：仅无官方音译时使用 AMLL 词库，未命中再回退大模型音译",
+    amll: "AMLL 优先：已有官方音译时也优先使用 AMLL 词库音译",
+  };
+
+  function createPrioritySeg(initVal, descs, onChange) {
+    const group = document.createElement("div");
+    group.className = "lf-seg-group";
+    const btns = new Map();
+    let rowRef = null;
+    const sync = (val) => {
+      const active = val === "amll" ? "amll" : "official";
+      btns.forEach((btn, k) => btn.classList.toggle("active", k === active));
+      if (rowRef) rowRef.setDesc(descs[active]);
+    };
+    for (const it of [
+      { value: "official", label: "官方优先" },
+      { value: "amll", label: "AMLL 优先" },
+    ]) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "lf-seg-btn";
+      btn.textContent = it.label;
+      btn.addEventListener("click", () => {
+        onChange(it.value);
+        sync(it.value);
+      });
+      btns.set(it.value, btn);
+      group.appendChild(btn);
+    }
+    const activeInit = initVal === "amll" ? "amll" : "official";
+    rowRef = createRow("官方与 AMLL 优先级", descs[activeInit], group);
+    sync(activeInit);
+    return { row: rowRef, sync };
+  }
+
+  const amllTransCollapse = document.createElement("div");
+  amllTransCollapse.className = "lf-collapse" + (tr.useAmllTranslation ? "" : " is-hidden");
+
+  const swUseAmllTrans = createSwitch(Boolean(tr.useAmllTranslation), (checked) => {
+    savePatch({ useAmllTranslation: checked });
+    amllTransCollapse.classList.toggle("is-hidden", !checked);
+  });
+  const rowUseAmllTrans = createRow(
+    "译文使用 AMLL 词库",
+    "从 AMLL 开源词库获取译文，命中目标语言直接采用并免去 LLM 请求，未命中自动回退",
+    swUseAmllTrans.el
+  );
+
+  const transPrioritySeg = createPrioritySeg(
+    tr.amllTranslationPriority || "official",
+    AMLL_TRANS_PRIORITY_DESCS,
+    (val) => savePatch({ amllTranslationPriority: val })
+  );
+
+  const amllLangSelect = createGlassSelect(
+    AMLL_TRANSLATION_LANG_OPTIONS,
+    tr.amllTranslationLang || "zh-CN",
+    (val) => {
+      savePatch({ amllTranslationLang: val });
+    }
+  );
+  const rowAmllLang = createRow(
+    "AMLL 译文语言",
+    "从 AMLL TTML 词库中优先匹配指定语言的译文；若词库无该语言则回退至大模型翻译",
+    amllLangSelect.el
+  );
+  amllTransCollapse.appendChild(transPrioritySeg.row.el);
+  amllTransCollapse.appendChild(rowAmllLang.el);
+
+  const amllRomanCollapse = document.createElement("div");
+  amllRomanCollapse.className = "lf-collapse" + (tr.useAmllRomanization ? "" : " is-hidden");
+
+  const swUseAmllRoman = createSwitch(Boolean(tr.useAmllRomanization), (checked) => {
+    savePatch({ useAmllRomanization: checked });
+    amllRomanCollapse.classList.toggle("is-hidden", !checked);
+  });
+  const rowUseAmllRoman = createRow(
+    "音译使用 AMLL 词库",
+    "从 AMLL 开源词库获取罗马音 / 音译，命中直接采用并免去 LLM 请求，未命中自动回退",
+    swUseAmllRoman.el
+  );
+
+  const romanPrioritySeg = createPrioritySeg(
+    tr.amllRomanizationPriority || "official",
+    AMLL_ROMAN_PRIORITY_DESCS,
+    (val) => savePatch({ amllRomanizationPriority: val })
+  );
+  amllRomanCollapse.appendChild(romanPrioritySeg.row.el);
+
   const swAttachAudio = createSwitch(Boolean(tr.attachAudio), (checked) => {
     savePatch({ attachAudio: checked });
   });
@@ -103,6 +199,10 @@ export function createTranslateTab({ getConfig, updateConfig, saveConfig, events
 
   cardStrategy.el.appendChild(rowAutoTranslate.el);
   cardStrategy.el.appendChild(rowAutoRomanize.el);
+  cardStrategy.el.appendChild(rowUseAmllTrans.el);
+  cardStrategy.el.appendChild(amllTransCollapse);
+  cardStrategy.el.appendChild(rowUseAmllRoman.el);
+  cardStrategy.el.appendChild(amllRomanCollapse);
   cardStrategy.el.appendChild(rowAttachAudio.el);
   cardStrategy.el.appendChild(rowThreshold.el);
   el.appendChild(cardStrategy.el);
@@ -208,6 +308,13 @@ export function createTranslateTab({ getConfig, updateConfig, saveConfig, events
     const latest = (getConfig() || {}).translate || {};
     swAutoTranslate.setChecked(latest.autoTranslate !== false);
     swAutoRomanize.setChecked(Boolean(latest.autoRomanize));
+    swUseAmllTrans.setChecked(Boolean(latest.useAmllTranslation));
+    amllTransCollapse.classList.toggle("is-hidden", !latest.useAmllTranslation);
+    transPrioritySeg.sync(latest.amllTranslationPriority || "official");
+    amllLangSelect.setValue(latest.amllTranslationLang || "zh-CN");
+    swUseAmllRoman.setChecked(Boolean(latest.useAmllRomanization));
+    amllRomanCollapse.classList.toggle("is-hidden", !latest.useAmllRomanization);
+    romanPrioritySeg.sync(latest.amllRomanizationPriority || "official");
     swAttachAudio.setChecked(Boolean(latest.attachAudio));
     thresholdRange.setValue(latest.foreignLineThreshold ?? 2);
     translateEndpointForm.update(latest.endpoint);

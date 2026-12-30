@@ -7,15 +7,7 @@ import {
   createGlassSelect,
   createRow,
   createSwitch,
-  createTextInput,
 } from "./components.js";
-import { AMLL_MIRROR_OPTIONS } from "../amll/index.js";
-
-const AMLL_BG_VOCAL_OPTIONS = [
-  { value: "ignore", label: "忽略背景人声" },
-  { value: "inline", label: "以括号附在行尾" },
-  { value: "separate", label: "拆为独立行" },
-];
 
 const AMLL_PRIORITY_DESCS = {
   official: "官方已有逐字歌词时保持官方不变；官方缺失逐字或无歌词时采用 AMLL 词库",
@@ -376,58 +368,8 @@ export function createAlignTab({
     swAmllPreferAlign.el
   );
 
-  const amllBgSelect = createGlassSelect(
-    AMLL_BG_VOCAL_OPTIONS,
-    amllCfg.bgVocalMode || "ignore",
-    (val) => {
-      saveAmllPatch({ bgVocalMode: val });
-    },
-    { width: "220px" }
-  );
-  const rowAmllBgVocal = createRow(
-    "背景人声处理",
-    "控制 TTML 歌词中背景和声轨的展示方式，切换后对已缓存歌曲立即生效",
-    amllBgSelect.el
-  );
-
-  const amllCustomCollapse = document.createElement("div");
-  amllCustomCollapse.className =
-    "lf-collapse" + (amllCfg.mirror === "custom" ? "" : " is-hidden");
-
-  const amllMirrorSelect = createGlassSelect(
-    AMLL_MIRROR_OPTIONS,
-    amllCfg.mirror || "dimeta",
-    (val) => {
-      saveAmllPatch({ mirror: val });
-      amllCustomCollapse.classList.toggle("is-hidden", val !== "custom");
-    },
-    { width: "240px" }
-  );
-  const rowAmllMirror = createRow(
-    "词库镜像源",
-    "优先使用所选镜像拉取，遇网络异常时自动尝试备用镜像（遵循通用页代理设置）",
-    amllMirrorSelect.el
-  );
-
-  const amllCustomUrlInput = createTextInput({
-    value: amllCfg.customUrlTemplate || "",
-    placeholder: "https://example.com/ncm-lyrics/{id}.ttml",
-    onCommit: (val) => {
-      saveAmllPatch({ customUrlTemplate: val.trim() });
-    },
-  });
-  const rowAmllCustomUrl = createRow(
-    "自定义镜像模板",
-    "使用 {id} 作为网易云歌曲 ID 占位符",
-    amllCustomUrlInput.el
-  );
-  amllCustomCollapse.appendChild(rowAmllCustomUrl.el);
-
   amllDetailsWrap.appendChild(rowAmllPriority.el);
   amllDetailsWrap.appendChild(rowAmllPreferAlign.el);
-  amllDetailsWrap.appendChild(rowAmllBgVocal.el);
-  amllDetailsWrap.appendChild(rowAmllMirror.el);
-  amllDetailsWrap.appendChild(amllCustomCollapse);
 
   cardAmll.el.appendChild(rowAmllEnabled.el);
   cardAmll.el.appendChild(amllDetailsWrap);
@@ -541,11 +483,6 @@ export function createAlignTab({
     amllDetailsWrap.classList.toggle("is-hidden", !amllOn);
     syncPriorityVisual(latestAmll.priority === "amll" ? "amll" : "official");
     swAmllPreferAlign.setChecked(latestAmll.preferOverAlign !== false);
-    amllBgSelect.setValue(latestAmll.bgVocalMode || "ignore");
-    const amllMirror = latestAmll.mirror || "dimeta";
-    amllMirrorSelect.setValue(amllMirror);
-    amllCustomCollapse.classList.toggle("is-hidden", amllMirror !== "custom");
-    amllCustomUrlInput.setValue(latestAmll.customUrlTemplate || "");
 
     refreshStatus();
   }

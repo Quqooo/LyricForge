@@ -19,6 +19,8 @@ export const DEFAULT_CONFIG = {
   },
   generate: {
     auto: false,                  // 无歌词且非纯音乐时自动生成（默认关闭）
+    useAmll: false,               // 使用 AMLL 词库提供原词（仅网易云在线曲目，默认关闭）
+    amllPriority: "official",     // "official" | "amll"（官方无歌词时使用 / 已有官方歌词也优先使用 AMLL）
     route: "cloud_asr",           // "cloud_audio" | "local_asr" | "cloud_asr"
     useVocalSep: false,           // 作用于原生音频LLM / 本地ASR / 云端ASR 的可选 NVS 去伴奏前处理
     nvsModel: "nvs-m-v1",         // "nvs-m-v1" | "nvs-p-v5"（兼容别名 "nvs-p-v1"）
@@ -52,6 +54,11 @@ export const DEFAULT_CONFIG = {
   translate: {
     autoTranslate: false,     // 正向判定为外语且无官译时自动翻译
     autoRomanize: false,      // 正向判定为外语且无官音译时自动音译
+    useAmllTranslation: false,// 译文使用 AMLL 词库（未命中回退 LLM）
+    amllTranslationPriority: "official", // "official" | "amll"
+    useAmllRomanization: false,// 音译使用 AMLL 词库（未命中回退 LLM）
+    amllRomanizationPriority: "official", // "official" | "amll"
+    amllTranslationLang: "zh-CN", // "zh-CN" | "zh-TW" | "en" | "ja" | "ko" | "any"
     foreignLineThreshold: 2,  // 正向外语判定最少非中文外语行数（>= 1）
     attachAudio: false,       // 翻译/音译附带原生音频辅助（默认关闭，不支持自动回退纯文本）
     streamGranularity: "char",// "line" | "char"
@@ -241,6 +248,10 @@ function normalizeConfig(cfg) {
   }
   merged.generate.audioSampleRate = Number(merged.generate.audioSampleRate) || 16000;
   merged.generate.auto = Boolean(merged.generate.auto);
+  merged.generate.useAmll = Boolean(merged.generate.useAmll);
+  if (!["official", "amll"].includes(merged.generate.amllPriority)) {
+    merged.generate.amllPriority = "official";
+  }
   merged.generate.useVocalSep = Boolean(merged.generate.useVocalSep);
   merged.generate.localAsrPolish = Boolean(merged.generate.localAsrPolish);
   merged.generate.polishPrompt = typeof merged.generate.polishPrompt === "string" ? merged.generate.polishPrompt : "";
@@ -257,6 +268,21 @@ function normalizeConfig(cfg) {
   );
   merged.translate.autoTranslate = Boolean(merged.translate.autoTranslate);
   merged.translate.autoRomanize = Boolean(merged.translate.autoRomanize);
+  merged.translate.useAmllTranslation = Boolean(merged.translate.useAmllTranslation);
+  if (!["official", "amll"].includes(merged.translate.amllTranslationPriority)) {
+    merged.translate.amllTranslationPriority = "official";
+  }
+  merged.translate.useAmllRomanization = Boolean(merged.translate.useAmllRomanization);
+  if (!["official", "amll"].includes(merged.translate.amllRomanizationPriority)) {
+    merged.translate.amllRomanizationPriority = "official";
+  }
+  if (
+    !["zh-CN", "zh-TW", "en", "ja", "ko", "any"].includes(
+      merged.translate.amllTranslationLang
+    )
+  ) {
+    merged.translate.amllTranslationLang = "zh-CN";
+  }
   merged.translate.attachAudio = Boolean(merged.translate.attachAudio);
   merged.translate.romanizeIndependent = Boolean(merged.translate.romanizeIndependent);
   merged.translate.foreignLineThreshold = Math.max(

@@ -172,9 +172,60 @@ function ensureParens(text) {
   return hasWrappingParens(t) ? t : `(${t})`;
 }
 
+export const AMLL_TRANSLATION_LANG_OPTIONS = [
+  { value: "zh-CN", label: "简体中文（zh-CN）" },
+  { value: "zh-TW", label: "繁体中文（zh-TW）" },
+  { value: "en", label: "English（英文）" },
+  { value: "ja", label: "日本語（日文）" },
+  { value: "ko", label: "한국어（韩文）" },
+  { value: "any", label: "自动（优先简体中文）" },
+];
+
 function isPreferredZhLang(lang) {
   const l = String(lang || "").trim().toLowerCase();
   return l === "zh-cn" || l === "zh-hans" || l === "zh" || l.startsWith("zh-hans");
+}
+
+function isTradZhLang(lang) {
+  const l = String(lang || "").trim().toLowerCase();
+  return (
+    l === "zh-tw" ||
+    l === "zh-hk" ||
+    l === "zh-mo" ||
+    l === "zh-hant" ||
+    l.startsWith("zh-hant")
+  );
+}
+
+function pickTranslationByLang(translations, targetLang = "any") {
+  if (!Array.isArray(translations) || translations.length === 0) return "";
+  const req = String(targetLang || "any").trim();
+
+  if (!req || req === "any") {
+    const zh = translations.find((t) => isPreferredZhLang(t.lang));
+    return (zh || translations[0]).text;
+  }
+
+  const reqLower = req.toLowerCase();
+  if (reqLower === "zh-cn") {
+    const exact = translations.find((t) => isPreferredZhLang(t.lang));
+    if (exact) return exact.text;
+    // AMLL 中文译文有时省略 xml:lang，若存在未标注语言的译文且含汉字则作为简体兜底
+    const unlabeledZh = translations.find((t) => !t.lang && /[\u4E00-\u9FFF]/.test(t.text));
+    if (unlabeledZh) return unlabeledZh.text;
+    return "";
+  }
+
+  if (reqLower === "zh-tw") {
+    const exact = translations.find((t) => isTradZhLang(t.lang));
+    return exact ? exact.text : "";
+  }
+
+  const matched = translations.find((t) => {
+    const l = String(t.lang || "").trim().toLowerCase();
+    return l === reqLower || l.startsWith(`${reqLower}-`);
+  });
+  return matched ? matched.text : "";
 }
 
 function getRole(el) {
@@ -202,7 +253,7 @@ function findElementsByLocalTag(root, targetLocalTag, out = []) {
 /**
  * 解析容器（<p> 或 <span ttm:role="x-bg">）中的逐字词块、译文、音译与子背景人声
  */
-function parseLyricContainer(el, { allowNestedBg = false } = {}) {
+function parseLyricContainer(el, { allowNestedBg = false, translationLang = "any" } = {}) {
   const beginMs = parseTtmlTimeMs(el.attrs?.begin);
   const endMs = parseTtmlTimeMs(el.attrs?.end);
 
@@ -265,7 +316,7 @@ function parseLyricContainer(el, { allowNestedBg = false } = {}) {
     }
     if (role === "x-bg") {
       if (allowNestedBg) {
-        bgEntries.push(parseLyricContainer(ch, { allowNestedBg: false }));
+        bgEntries.push(parseLyricContainer(ch, { allowNestedBg: false, translationLang }));
       }
       continue;
     }
@@ -293,11 +344,7 @@ function parseLyricContainer(el, { allowNestedBg = false } = {}) {
     }
   }
 
-  let translatedLyric = "";
-  if (translations.length > 0) {
-    const zh = translations.find((t) => isPreferredZhLang(t.lang));
-    translatedLyric = (zh || translations[0]).text;
-  }
+  const translatedLyric = pickTranslationByLang(translations, translationLang);
   const romanLyric = romans.length > 0 ? romans[0] : "";
 
   let originalLyric = "";
@@ -415,9 +462,9 @@ export function serializeAmllLinesToYrc(lines) {
 /**
  * 解析 AMLL TTML 文档为标准歌词数组及 LRC/YRC 文本
  * @param {string} xmlText
- * @param {{ bgVocalMode?: "ignore" | "inline" | "separate" }} [opts]
+ * @param {{ bgVocalMode?: "ignore" | "inline" | "separate", translationLang?: string }} [opts]
  */
-export function parseAmllTtml(xmlText, { bgVocalMode = "ignore" } = {}) {
+export function parseAmllTtml(xmlText, { bgVocalMode = "ignore", translationLang = "any" } = {}) {
   const mode = ["ignore", "inline", "separate"].includes(bgVocalMode) ? bgVocalMode : "ignore";
   if (!xmlText || typeof xmlText !== "string" || !xmlText.includes("<")) {
     return {
@@ -442,7 +489,7 @@ export function parseAmllTtml(xmlText, { bgVocalMode = "ignore" } = {}) {
 
   for (let i = 0; i < pNodes.length; i++) {
     const p = pNodes[i];
-    const parsed = parseLyricContainer(p, { allowNestedBg: true });
+    const parsed = parseLyricContainer(p, { allowNestedBg: true, translationLang });
     const hasMainText = Boolean(parsed.originalLyric);
     const hasBg = parsed.bgEntries.length > 0;
     if (!hasMainText && !hasBg) continue;
@@ -578,5 +625,138 @@ export function parseAmllTtml(xmlText, { bgVocalMode = "ignore" } = {}) {
     yrc: hasKaraoke ? serializeAmllLinesToYrc(lines) : "",
     tlyric: hasTranslation ? serializeAmllLinesToSecondaryLrc(lines, "translatedLyric") : "",
     romalrc: hasRomanization ? serializeAmllLinesToSecondaryLrc(lines, "romanLyric") : "",
+  };
+}
+
+function normalizeMatchText(s) {
+  return String(s || "")
+    .toLowerCase()
+    .replace(/[\s\p{P}\p{S}]+/gu, "");
+}
+
+const META_LINE_RE =
+  /^\s*(作词|作曲|编曲|词|曲|演唱|歌手|制作人|混音|母带|录音|吉他|贝斯|鼓|弦乐|和声|出品|发行|监制|统筹|企划|文案|封面|OP|SP|Lyricist|Composer|Arranger|Producer)\s*[:：]/i;
+
+/**
+ * 将 AMLL TTML 中的译文 / 音译按时间轴与文本相似度匹配到目标歌词行
+ */
+export function matchAmllTranslationsToLyrics(
+  targetLyrics,
+  xmlText,
+  {
+    translationLang = "zh-CN",
+    needTranslate = true,
+    needRomanize = false,
+    overrideTranslation = false,
+    overrideRomanization = false,
+    maxTimeDiffMs = 800,
+    minCoverage = 0.6,
+  } = {}
+) {
+  const empty = {
+    translatedApplied: false,
+    romanizedApplied: false,
+    translatedLines: {},
+    romanizedLines: {},
+    transCoverage: 0,
+    romanCoverage: 0,
+    matchedTransCount: 0,
+    matchedRomanCount: 0,
+  };
+  if (!Array.isArray(targetLyrics) || targetLyrics.length === 0 || !xmlText) {
+    return empty;
+  }
+  const parsed = parseAmllTtml(xmlText, {
+    bgVocalMode: "ignore",
+    translationLang,
+  });
+  if (!parsed.ok || parsed.lines.length === 0) return empty;
+  if ((!needTranslate || !parsed.hasTranslation) && (!needRomanize || !parsed.hasRomanization)) {
+    return empty;
+  }
+
+  const amllNorm = parsed.lines.map((l) => ({
+    time: Number(l.time) || 0,
+    norm: normalizeMatchText(l.originalLyric),
+    translatedLyric: String(l.translatedLyric || "").trim(),
+    romanLyric: String(l.romanLyric || "").trim(),
+  }));
+
+  const translatedLines = {};
+  const romanizedLines = {};
+  let eligibleTrans = 0;
+  let eligibleRoman = 0;
+  let matchedTrans = 0;
+  let matchedRoman = 0;
+
+  for (let i = 0; i < targetLyrics.length; i++) {
+    const line = targetLyrics[i];
+    if (!line) continue;
+    const orig = String(line.originalLyric || "").trim();
+    if (!orig || line.isInterlude || META_LINE_RE.test(orig)) continue;
+
+    const wantT = Boolean(
+      needTranslate && (overrideTranslation || !String(line.translatedLyric || "").trim())
+    );
+    const wantR = Boolean(
+      needRomanize && (overrideRomanization || !String(line.romanLyric || "").trim())
+    );
+    if (!wantT && !wantR) continue;
+    if (wantT) eligibleTrans++;
+    if (wantR) eligibleRoman++;
+
+    const tMs = Number(line.time) || 0;
+    const norm = normalizeMatchText(orig);
+
+    let best = null;
+    let bestScore = Infinity;
+    for (let j = 0; j < amllNorm.length; j++) {
+      const cand = amllNorm[j];
+      const dt = Math.abs(cand.time - tMs);
+      const exactText = Boolean(norm && cand.norm && norm === cand.norm);
+      if (exactText && dt <= 3000) {
+        const score = dt * 0.1;
+        if (score < bestScore) {
+          bestScore = score;
+          best = cand;
+        }
+      } else if (dt <= maxTimeDiffMs) {
+        const score = 1000 + dt;
+        if (score < bestScore) {
+          bestScore = score;
+          best = cand;
+        }
+      }
+    }
+
+    if (!best) continue;
+    if (wantT && best.translatedLyric) {
+      translatedLines[String(i)] = best.translatedLyric;
+      matchedTrans++;
+    }
+    if (wantR && best.romanLyric) {
+      romanizedLines[String(i)] = best.romanLyric;
+      matchedRoman++;
+    }
+  }
+
+  const transCoverage = eligibleTrans > 0 ? matchedTrans / eligibleTrans : 0;
+  const romanCoverage = eligibleRoman > 0 ? matchedRoman / eligibleRoman : 0;
+  const translatedApplied = Boolean(
+    needTranslate && matchedTrans > 0 && transCoverage >= minCoverage
+  );
+  const romanizedApplied = Boolean(
+    needRomanize && matchedRoman > 0 && romanCoverage >= minCoverage
+  );
+
+  return {
+    translatedApplied,
+    romanizedApplied,
+    translatedLines: translatedApplied ? translatedLines : {},
+    romanizedLines: romanizedApplied ? romanizedLines : {},
+    transCoverage,
+    romanCoverage,
+    matchedTransCount: matchedTrans,
+    matchedRomanCount: matchedRoman,
   };
 }

@@ -1,5 +1,6 @@
 // Tab 4：「通用」设置页（插件总开关、通用性能、Native WinHTTP 代理、v2 分片缓存管理）
 
+import { AMLL_MIRROR_OPTIONS } from "../amll/index.js";
 import {
   createBadge,
   createButton,
@@ -10,6 +11,12 @@ import {
   createSwitch,
   createTextInput,
 } from "./components.js";
+
+const AMLL_BG_VOCAL_OPTIONS = [
+  { value: "ignore", label: "忽略背景人声" },
+  { value: "inline", label: "以括号附在行尾" },
+  { value: "separate", label: "拆为独立行" },
+];
 
 const PROXY_MODE_OPTIONS = [
   { value: "system", label: "跟随系统代理 / PAC" },
@@ -135,6 +142,16 @@ export function createGeneralTab({
     const next = updateConfig?.({
       cache: Object.assign({}, cur.cache || {}, cachePatch),
     }) || Object.assign({}, cur, { cache: Object.assign({}, cur.cache || {}, cachePatch) });
+    saveConfig?.();
+    emitConfigChanged(next);
+    return next;
+  }
+
+  function saveAmllPatch(amllPatch) {
+    const cur = (typeof getConfig === "function" ? getConfig() : null) || {};
+    const next = updateConfig?.({
+      amll: Object.assign({}, cur.amll || {}, amllPatch),
+    }) || Object.assign({}, cur, { amll: Object.assign({}, cur.amll || {}, amllPatch) });
     saveConfig?.();
     emitConfigChanged(next);
     return next;
@@ -283,6 +300,62 @@ export function createGeneralTab({
   cardProxy.el.appendChild(rowProxyMode.el);
   cardProxy.el.appendChild(proxyUrlCollapse);
   el.appendChild(cardProxy.el);
+
+  // ── 卡片 3.5：AMLL 开源词库通用设置 ─────────────────────────────────────────
+  const amllCfg = cfg.amll || {};
+  const cardAmll = createCard("AMLL 开源词库");
+
+  const amllBgSelect = createGlassSelect(
+    AMLL_BG_VOCAL_OPTIONS,
+    amllCfg.bgVocalMode || "ignore",
+    (val) => {
+      saveAmllPatch({ bgVocalMode: val });
+    },
+    { width: "220px" }
+  );
+  const rowAmllBgVocal = createRow(
+    "背景人声处理",
+    "控制 AMLL TTML 歌词中背景和声轨的展示方式，切换后对已缓存歌曲立即生效",
+    amllBgSelect.el
+  );
+
+  const amllCustomCollapse = document.createElement("div");
+  amllCustomCollapse.className =
+    "lf-collapse" + (amllCfg.mirror === "custom" ? "" : " is-hidden");
+
+  const amllMirrorSelect = createGlassSelect(
+    AMLL_MIRROR_OPTIONS,
+    amllCfg.mirror || "dimeta",
+    (val) => {
+      saveAmllPatch({ mirror: val });
+      amllCustomCollapse.classList.toggle("is-hidden", val !== "custom");
+    },
+    { width: "240px" }
+  );
+  const rowAmllMirror = createRow(
+    "词库镜像源",
+    "作用于生成、翻译与对齐页的 AMLL 词库拉取，遇网络异常自动尝试备用镜像",
+    amllMirrorSelect.el
+  );
+
+  const amllCustomUrlInput = createTextInput({
+    value: amllCfg.customUrlTemplate || "",
+    placeholder: "https://example.com/ncm-lyrics/{id}.ttml",
+    onCommit: (val) => {
+      saveAmllPatch({ customUrlTemplate: val.trim() });
+    },
+  });
+  const rowAmllCustomUrl = createRow(
+    "自定义镜像模板",
+    "使用 {id} 作为网易云歌曲 ID 占位符",
+    amllCustomUrlInput.el
+  );
+  amllCustomCollapse.appendChild(rowAmllCustomUrl.el);
+
+  cardAmll.el.appendChild(rowAmllBgVocal.el);
+  cardAmll.el.appendChild(rowAmllMirror.el);
+  cardAmll.el.appendChild(amllCustomCollapse);
+  el.appendChild(cardAmll.el);
 
   // ── 卡片 4：本地缓存管理 ───────────────────────────────────────────────────
   const cardCache = createCard("本地缓存管理");
@@ -459,6 +532,13 @@ export function createGeneralTab({
     proxySelect.setValue(latestProxy.mode || "system");
     proxyUrlCollapse.classList.toggle("is-hidden", latestProxy.mode !== "custom");
     proxyUrlInput.setValue(latestProxy.url || "");
+
+    const latestAmll = latestCfg.amll || {};
+    amllBgSelect.setValue(latestAmll.bgVocalMode || "ignore");
+    const amllMirror = latestAmll.mirror || "dimeta";
+    amllMirrorSelect.setValue(amllMirror);
+    amllCustomCollapse.classList.toggle("is-hidden", amllMirror !== "custom");
+    amllCustomUrlInput.setValue(latestAmll.customUrlTemplate || "");
 
     const curMaxLyric =
       latestCache.maxLyricCount === 0

@@ -237,48 +237,89 @@ export function installFetchInterceptor(options = {}) {
       const patched = Object.assign({}, data);
       let changed = false;
 
-      // 0. 注入已缓存的 AMLL TTML 歌词（手动编辑优先于 AMLL；遵从官方/AMLL 优先级与逐字优先级）
+      // 0. 注入已缓存的 AMLL TTML 歌词（手动编辑优先于 AMLL；遵从官方/AMLL 优先级与逐字/原词开关）
       const isManualOverride = Boolean(cacheDoc.generated?.manual && cacheDoc.generated?.lrc);
       const amllCfg = cfg?.amll || {};
+      const genAmllEnabled = Boolean(cfg?.generate?.useAmll);
+      const genAmllPriority = cfg?.generate?.amllPriority === "amll" ? "amll" : "official";
+      const alignAmllEnabled = Boolean(amllCfg.enabled);
       let appliedAmll = false;
-      if (!isManualOverride && amllCfg.enabled && cacheDoc.amll?.ttml) {
+      if (!isManualOverride && (alignAmllEnabled || genAmllEnabled) && cacheDoc.amll?.ttml) {
         const rawExistingYrc =
           typeof patched.yrc === "string" ? patched.yrc : patched?.yrc?.lyric || "";
         const hasOfficialYrc = Boolean(rawExistingYrc && rawExistingYrc.trim());
         const priority = amllCfg.priority === "amll" ? "amll" : "official";
         const preferOverAlign = amllCfg.preferOverAlign !== false;
-        const shouldUseAmll =
-          priority === "amll" ||
-          noOfficialLyrics ||
-          isPureMusic ||
-          (!hasOfficialYrc && (preferOverAlign || cfg?.align?.enabled === false));
+        const shouldUseAlignAmll =
+          alignAmllEnabled &&
+          (priority === "amll" ||
+            noOfficialLyrics ||
+            isPureMusic ||
+            (!hasOfficialYrc && (preferOverAlign || cfg?.align?.enabled === false)));
+        const shouldUseGenAmll =
+          genAmllEnabled &&
+          (genAmllPriority === "amll" || noOfficialLyrics || isPureMusic);
 
-        if (shouldUseAmll) {
+        if (shouldUseAlignAmll || shouldUseGenAmll) {
           const amllParsed = parseAmllTtml(cacheDoc.amll.ttml, {
             bgVocalMode: amllCfg.bgVocalMode || "ignore",
+            translationLang: cfg?.translate?.amllTranslationLang || "zh-CN",
           });
           if (amllParsed.ok && amllParsed.lrc) {
             patched.lrc = isCloudShape ? amllParsed.lrc : { version: 1, lyric: amllParsed.lrc };
-            if (amllParsed.hasKaraoke && (preferOverAlign || priority === "amll")) {
+            if (
+              shouldUseAlignAmll &&
+              amllParsed.hasKaraoke &&
+              (preferOverAlign || priority === "amll")
+            ) {
               patched.yrc = isCloudShape ? amllParsed.yrc : { version: 1, lyric: amllParsed.yrc };
             } else {
               delete patched.yrc;
             }
-            if (amllParsed.tlyric) {
-              patched.tlyric = isCloudShape
-                ? amllParsed.tlyric
-                : { version: 1, lyric: amllParsed.tlyric };
-              delete patched.ytlrc;
-            } else if (priority === "amll") {
+            const allowAmllTrans =
+              shouldUseAlignAmll || Boolean(cfg?.translate?.useAmllTranslation);
+            const forceAmllTrans =
+              (shouldUseAlignAmll && priority === "amll") ||
+              (Boolean(cfg?.translate?.useAmllTranslation) &&
+                cfg?.translate?.amllTranslationPriority === "amll");
+            if (allowAmllTrans && amllParsed.tlyric) {
+              const curT =
+                (typeof patched.tlyric === "string" ? patched.tlyric : patched?.tlyric?.lyric) ||
+                (typeof patched.ytlrc === "string" ? patched.ytlrc : patched?.ytlrc?.lyric) ||
+                "";
+              if (forceAmllTrans || !curT.trim()) {
+                patched.tlyric = isCloudShape
+                  ? amllParsed.tlyric
+                  : { version: 1, lyric: amllParsed.tlyric };
+                delete patched.ytlrc;
+              }
+            } else if (shouldUseAlignAmll && priority === "amll") {
               delete patched.tlyric;
               delete patched.ytlrc;
             }
-            if (amllParsed.romalrc) {
-              patched.romalrc = isCloudShape
-                ? amllParsed.romalrc
-                : { version: 1, lyric: amllParsed.romalrc };
-              delete patched.yromalrc;
-            } else if (priority === "amll") {
+
+            const allowAmllRoman =
+              shouldUseAlignAmll || Boolean(cfg?.translate?.useAmllRomanization);
+            const forceAmllRoman =
+              (shouldUseAlignAmll && priority === "amll") ||
+              (Boolean(cfg?.translate?.useAmllRomanization) &&
+                cfg?.translate?.amllRomanizationPriority === "amll");
+            if (allowAmllRoman && amllParsed.romalrc) {
+              const curR =
+                (typeof patched.romalrc === "string"
+                  ? patched.romalrc
+                  : patched?.romalrc?.lyric) ||
+                (typeof patched.yromalrc === "string"
+                  ? patched.yromalrc
+                  : patched?.yromalrc?.lyric) ||
+                "";
+              if (forceAmllRoman || !curR.trim()) {
+                patched.romalrc = isCloudShape
+                  ? amllParsed.romalrc
+                  : { version: 1, lyric: amllParsed.romalrc };
+                delete patched.yromalrc;
+              }
+            } else if (shouldUseAlignAmll && priority === "amll") {
               delete patched.romalrc;
               delete patched.yromalrc;
             }
@@ -357,17 +398,22 @@ export function installFetchInterceptor(options = {}) {
             (typeof patched.ytlrc === "string" ? patched.ytlrc : patched?.ytlrc?.lyric) ||
             "";
           const manualTrans = Boolean(cacheDoc.translated?.manual);
+          const amllTransOverride = Boolean(
+            cacheDoc.translated?.source === "amll" &&
+              cfg?.translate?.useAmllTranslation &&
+              cfg?.translate?.amllTranslationPriority === "amll"
+          );
           if (manualTrans && cacheDoc.translated?.cleared) {
             if (existingT.trim()) {
               delete patched.tlyric;
               delete patched.ytlrc;
               changed = true;
             }
-          } else if ((manualTrans || !existingT.trim()) && cacheDoc.translated?.lines) {
+          } else if ((manualTrans || amllTransOverride || !existingT.trim()) && cacheDoc.translated?.lines) {
             const tText = parser.synthesizeLrcFromLines(lrcText, cacheDoc.translated);
             if (tText) {
               patched.tlyric = isCloudShape ? tText : { version: 1, lyric: tText };
-              if (manualTrans) delete patched.ytlrc;
+              if (manualTrans || amllTransOverride) delete patched.ytlrc;
               changed = true;
             }
           }
@@ -379,17 +425,22 @@ export function installFetchInterceptor(options = {}) {
               : patched?.yromalrc?.lyric) ||
             "";
           const manualRoman = Boolean(cacheDoc.romanized?.manual);
+          const amllRomanOverride = Boolean(
+            cacheDoc.romanized?.source === "amll" &&
+              cfg?.translate?.useAmllRomanization &&
+              cfg?.translate?.amllRomanizationPriority === "amll"
+          );
           if (manualRoman && cacheDoc.romanized?.cleared) {
             if (existingR.trim()) {
               delete patched.romalrc;
               delete patched.yromalrc;
               changed = true;
             }
-          } else if ((manualRoman || !existingR.trim()) && cacheDoc.romanized?.lines) {
+          } else if ((manualRoman || amllRomanOverride || !existingR.trim()) && cacheDoc.romanized?.lines) {
             const rText = parser.synthesizeLrcFromLines(lrcText, cacheDoc.romanized);
             if (rText) {
               patched.romalrc = isCloudShape ? rText : { version: 1, lyric: rText };
-              if (manualRoman) delete patched.yromalrc;
+              if (manualRoman || amllRomanOverride) delete patched.yromalrc;
               changed = true;
             }
           }
