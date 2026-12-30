@@ -43,11 +43,13 @@ jobs:
             mingw-w64-ucrt-x86_64-binutils
             mingw-w64-ucrt-x86_64-zlib
 
-      - name: Build Native DLL and JS bundle
+      - name: Build Native DLL
         shell: msys2 {0}
         run: |
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./native/build.ps1
-          node ./scripts/build-js.mjs
+
+      - name: Build JS bundle
+        run: node ./scripts/build-js.mjs
 
       - name: Run offline unit tests
         run: npm test
