@@ -53,3 +53,9 @@
 | **SenseVoice-small INT8** | 阿里 FunAudioLLM（经 [k2-fsa/sherpa-onnx](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17) 导出） | FunAudioLLM / Apache-2.0（以上游模型页为准） |
 | **Silero VAD v5** | Silero Team（经 [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) 发布） | **MIT License** |
 | **Qwen3-ASR-0.6B INT8** | 阿里 Qwen 团队（经 [sherpa-onnx](https://huggingface.co/csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25) 导出） | **Apache-2.0** |
+
+---
+
+## 5. 运行时按需访问的外部开源词库（不内置于仓库与发行包）
+
+- **AMLL TTML DB**（[amll-dev/amll-ttml-db](https://github.com/amll-dev/amll-ttml-db)）：仅当用户在设置中手动启用 AMLL 逐字歌词库后按需拉取，许可协议为 **CC0-1.0（Public Domain）**。

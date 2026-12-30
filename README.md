@@ -97,8 +97,12 @@ npm run pack
 
 ```js
 window.LyricForge = {
-  version: "0.1.0",
-  getCurrentState() { /* 当前曲 songId、本地音源状态、缓存与任务状态 */ },
+  version: "1.0.0",
+  isEnabled() { /* 插件总开关是否启用 */ },
+  isAmllEnabled() { /* AMLL 逐字歌词库是否实际生效（总开关 && AMLL 开关） */ },
+  getAmllState() { /* AMLL 生效状态、优先级与背景人声模式快照 */ },
+  getCapabilities() { /* 脱敏能力与各动作就绪状态（canGenerate/canTranslate/canRomanize/canAlign 等） */ },
+  getCurrentState() { /* 当前曲 songId、lyricSource、本地音源状态、缓存与任务状态 */ },
   actions: {
     generate({ force = true } = {}) {},
     translate({ force = true } = {}) {},
